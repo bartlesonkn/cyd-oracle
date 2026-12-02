@@ -33,7 +33,6 @@ void hwBegin() {
   ledColor(0, 0, 0);
 
   tft.init();
-  tft.cp437(true);
   setLandscape();
   tft.fillScreen(TFT_BLACK);
 

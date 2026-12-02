@@ -161,11 +161,12 @@ static void drawList(const Chart &n, const Chart &now, bool showNow) {
       text8(r == NUM_BODIES ? "AC" : "MC", LIST_X + 2, y + 4, COL_GOLD, 1);
     }
     char buf[8];
-    snprintf(buf, sizeof(buf), "%2d%c", (int)degInSign(lon), (char)248);  // cp437 degree
+    snprintf(buf, sizeof(buf), "%2d", (int)degInSign(lon));
     tft.setTextFont(1); tft.setTextSize(1);
     tft.setTextColor(COL_TEXT, TFT_BLACK);
     tft.setTextDatum(TL_DATUM);
     tft.drawString(buf, LIST_X + 19, y + 4);
+    tft.drawCircle(LIST_X + 33, y + 5, 1, COL_TEXT);  // degree sign
     int sg = signOf(lon);
     glyph(SIGN_GLYPHS[sg], LIST_X + 47, y + 7, ELEMENT_COL[sg % 4]);
     if (retro) text8("R", LIST_X + 58, y + 4, 0xF800, 1);

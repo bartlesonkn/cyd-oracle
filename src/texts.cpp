@@ -173,7 +173,7 @@ static String ordinal(int n) {
 }
 
 static String degStr(double lon) {
-  return String((int)degInSign(lon)) + (char)248;  // cp437 degree sign
+  return String((int)degInSign(lon)) + " deg";
 }
 
 static String gold(const String &s) { return "^" + s + "^"; }

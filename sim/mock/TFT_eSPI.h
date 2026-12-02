@@ -18,7 +18,6 @@ class TFT_eSPI {
   int wx, wy, ww, wh, wp;
  public:
   void init() {}
-  void cp437(bool) {}
   void setRotation(int r) { rot = r; if (r & 1) { simW = 320; simH = 240; } else { simW = 240; simH = 320; } }
   int width() { return simW; }
   int height() { return simH; }
