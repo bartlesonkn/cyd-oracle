@@ -1,0 +1,14 @@
+touch.ok 1
+oracle.valid 1
+oracle.name Nova
+oracle.y 1992
+oracle.mo 7
+oracle.d 14
+oracle.tk 0
+oracle.h 21
+oracle.mi 30
+oracle.btz -4
+oracle.pk 0
+oracle.lat 40.7
+oracle.lon -74.0
+oracle.htz -5
