@@ -70,25 +70,32 @@ static void drawEye(float cx, float cy, float open, bool left) {
   fbEllipse(cx, cy, rx + glowPad + 1, ery + glowPad + 1, P_GLOW1);
   fbEllipse(cx, cy, rx + glowPad - 1, ery + glowPad - 1, P_GLOW2);
   fbEllipse(cx, cy, rx, ery, P_WHITE);
-  float ix = cx + lookX * 7, iy = cy + lookY * 4;
+  float ix = cx + lookX * 7, iy = cy + 1.5f + lookY * 4;
   fbEllipseClip(ix, iy, 8, P_IRIS, cx, cy, rx, ery);
   fbEllipseClip(ix, iy, 5.5f, P_IRIS2, cx, cy, rx, ery);
   fbEllipseClip(ix, iy, 3, P_BLACK, cx, cy, rx, ery);
   fbEllipseClip(ix - 3, iy - 3, 1.6f, P_SHINE, cx, cy, rx, ery);
-  if (mood == MOOD_MYSTIC) {
-    // Heavy upper lid for a knowing, mysterious look.
-    fbRect((int)(cx - rx - 4), (int)(cy - ery - 5), (int)(2 * rx + 8), (int)(ery * 0.55f + 5), P_BLACK);
-    fbRect((int)(cx - rx), (int)(cy - ery * 0.45f), (int)(2 * rx), 1, P_GLOW2);
+  // Upper lid: a calm, attentive look by default, heavy and knowing when mystic.
+  float lid = mood == MOOD_MYSTIC ? 0.36f : mood == MOOD_SURPRISED ? 0.0f : 0.14f;
+  if (lid > 0) {
+    int lidY = (int)(cy - ery + 2 * ery * lid);
+    fbRect((int)(cx - rx - 5), (int)(cy - ery - 5), (int)(2 * rx + 10), lidY - (int)(cy - ery - 5), P_BLACK);
+    // Lid edge glows, slightly lower towards the outer corner for a gentle expression.
+    for (int x = -(int)rx + 2; x <= (int)rx - 2; x++) {
+      float outer = left ? -x / rx : x / rx;      // -1 inner .. 1 outer
+      int y = lidY + (int)(outer > 0 ? outer * 1.5f : 0);
+      if (y > lidY) fbRect((int)cx + x, lidY, 1, y - lidY, P_BLACK);
+      fbRect((int)cx + x, y, 1, 1, P_GLOW2);
+    }
   }
-  (void)left;
 }
 
 static void drawMouth(float cx, float cy) {
   if (talking && mouthOpen > 0.08f) {
-    float h = 1.5f + mouthOpen * 6.0f;
-    fbEllipse(cx, cy, 12 + 2, h + 2, P_GLOW1);
-    fbEllipse(cx, cy, 12, h, P_WHITE);
-    fbEllipse(cx, cy, 10, h - 1.5f, P_MOUTH);
+    float h = 1.5f + mouthOpen * 4.5f;
+    fbEllipse(cx, cy, 10 + 2, h + 2, P_GLOW1);
+    fbEllipse(cx, cy, 10, h, P_WHITE);
+    fbEllipse(cx, cy, 8, h - 1.5f, P_MOUTH);
     return;
   }
   if (mood == MOOD_SURPRISED) {
@@ -97,9 +104,10 @@ static void drawMouth(float cx, float cy) {
     return;
   }
   // Smile: a thick parabola. Happy = wider and deeper.
-  float w = (mood == MOOD_HAPPY) ? 18 : 14;
-  float depth = (mood == MOOD_HAPPY) ? 6.0f : 3.5f;
-  if (mood == MOOD_MYSTIC) { w = 11; depth = 1.5f; }
+  // Small, composed smile: serious but kind.
+  float w = (mood == MOOD_HAPPY) ? 14 : 11;
+  float depth = (mood == MOOD_HAPPY) ? 3.5f : 2.0f;
+  if (mood == MOOD_MYSTIC) { w = 10; depth = 1.0f; }
   for (int x = -(int)w; x <= (int)w; x++) {
     // Middle of the mouth sits lowest, the corners turn up.
     int y = (int)(cy - 3 + depth * (1.0f - (float)(x * x) / (w * w)) + 0.5f);
@@ -144,12 +152,13 @@ void faceTick() {
   lastFrame = now;
 
   if (now > nextLook) {
-    if (random(100) < 35) { lookTX = 0; lookTY = 0; }
-    else { lookTX = random(-100, 101) / 100.0f; lookTY = random(-60, 61) / 100.0f; }
-    nextLook = now + random(900, 3200);
+    // A steady gaze: mostly at you, with slow, small glances away.
+    if (random(100) < 55) { lookTX = 0; lookTY = 0; }
+    else { lookTX = random(-70, 71) / 100.0f; lookTY = random(-35, 36) / 100.0f; }
+    nextLook = now + random(1800, 4800);
   }
-  lookX += (lookTX - lookX) * 0.25f;
-  lookY += (lookTY - lookY) * 0.25f;
+  lookX += (lookTX - lookX) * 0.12f;
+  lookY += (lookTY - lookY) * 0.12f;
 
   float open = (mood == MOOD_SURPRISED) ? 1.15f : 1.0f;
   if (!blinking && now > nextBlink) { blinking = true; blinkStart = now; }
