@@ -43,6 +43,9 @@ Ascendant sits on the eastern horizon to within 0.01 degrees.
 
 ## Flashing with esptool
 
+**Prebuilt firmware:** every push to `main` is built by GitHub Actions and published on the
+repo's [Releases page](../../releases/tag/latest) as `oracle-merged.bin`. Download it and run the command below.
+
 Every build also writes one combined image, `.pio/build/cyd/oracle-merged.bin`. Flash it at offset 0:
 
 ```

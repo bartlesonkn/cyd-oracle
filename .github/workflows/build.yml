@@ -1,5 +1,7 @@
 name: Build firmware
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,3 +20,14 @@ jobs:
             .pio/build/cyd/firmware.bin
             .pio/build/cyd/bootloader.bin
             .pio/build/cyd/partitions.bin
+      - name: Publish "latest" release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest -y --cleanup-tag || true
+          gh release create latest \
+            .pio/build/cyd/oracle-merged.bin .pio/build/cyd/firmware.bin \
+            .pio/build/cyd/bootloader.bin .pio/build/cyd/partitions.bin \
+            --target "$GITHUB_SHA" --title "Latest build" \
+            --notes "Flash the single image at offset 0: esptool.py --chip esp32 --baud 921600 write_flash 0x0 oracle-merged.bin"
