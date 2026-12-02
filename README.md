@@ -82,7 +82,7 @@ The RGB LED on the back glows purple and pulses while the Oracle talks.
 
 | Symptom | Fix in `platformio.ini` / `include/config.h` |
 |---|---|
-| Colours inverted (black looks white) | uncomment `-DTFT_INVERSION_ON=1` |
+| Colours inverted (black looks white) | toggle `-DTFT_INVERSION_ON=1` (on by default) |
 | Mirrored or garbled picture | swap `-DILI9341_2_DRIVER=1` for `-DILI9341_DRIVER=1` (or `-DST7789_DRIVER=1` on 2-USB boards) |
 | Picture upside down | `ROT_LANDSCAPE 3` and `ROT_PORTRAIT 2` in `include/config.h` |
 | Taps land in the wrong place | SETUP > CALIBRATE TOUCH |
