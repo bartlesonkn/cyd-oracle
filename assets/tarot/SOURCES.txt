@@ -1,24 +1,24 @@
 Rider-Waite-Smith tarot, 1909, art by Pamela Colman Smith (public domain).
 Downloaded from Wikimedia Commons:
-00  File:RWS Tarot 00 Fool.svg
-01  File:RWS Tarot 01 Magician.svg
-02  File:RWS Tarot 02 High Priestess.svg
+00  File:RWS Tarot 00 Fool.jpg
+01  File:RWS Tarot 01 Magician.jpg
+02  File:RWS Tarot 02 High Priestess.jpg
 03  File:RWS Tarot 03 Empress.jpg
-04  File:RWS Tarot 04 Emperor.svg
-05  File:RWS Tarot 05 Hierophant.svg
-06  File:RWS Tarot 06 Lovers.svg
-07  File:RWS Tarot 07 Chariot.svg
-08  File:RWS Tarot 08 Strength.svg
-09  File:RWS Tarot 09 Hermit.svg
-10  File:RWS Tarot 10 Wheel of Fortune.svg
-11  File:RWS Tarot 11 Justice.svg
-12  File:RWS Tarot 12 Hanged Man.svg
-13  File:RWS Tarot 13 Death.svg
-14  File:RWS Tarot 14 Temperance.svg
-15  File:RWS Tarot 15 Devil.svg
-16  File:RWS Tarot 16 Tower.svg
-17  File:RWS Tarot 17 Star.svg
-18  File:RWS Tarot 18 Moon.svg
-19  File:RWS Tarot 19 Sun.svg
-20  File:RWS Tarot 20 Judgement.svg
-21  File:RWS Tarot 21 World.svg
+04  File:RWS Tarot 04 Emperor.jpg
+05  File:RWS Tarot 05 Hierophant.jpg
+06  File:RWS Tarot 06 Lovers.jpg
+07  File:RWS Tarot 07 Chariot.jpg
+08  File:RWS Tarot 08 Strength.jpg
+09  File:RWS Tarot 09 Hermit.jpg
+10  File:RWS Tarot 10 Wheel of Fortune.jpg
+11  File:RWS Tarot 11 Justice.jpg
+12  File:RWS Tarot 12 Hanged Man.jpg
+13  File:RWS Tarot 13 Death.jpg
+14  File:RWS Tarot 14 Temperance.jpg
+15  File:RWS Tarot 15 Devil.jpg
+16  File:RWS Tarot 16 Tower.jpg
+17  File:RWS Tarot 17 Star.jpg
+18  File:RWS Tarot 18 Moon.jpg
+19  File:RWS Tarot 19 Sun.jpg
+20  File:RWS Tarot 20 Judgement.jpg
+21  File:RWS Tarot 21 World.jpg
