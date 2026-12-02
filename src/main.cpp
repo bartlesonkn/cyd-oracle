@@ -192,7 +192,7 @@ void setup() {
   loadProfile();
   oracleBegin();
 
-  if (!touchCalibrated()) runTouchCalibration();
+  if (!touchCalibrated() || touchHeldAtBoot()) runTouchCalibration();
 
   oracleScreen();
   if (wifiHaveCreds()) syncWithFace();

@@ -1,4 +1,4 @@
-touch.ok 1
+touch2.ok 1
 oracle.valid 1
 oracle.name Nova
 oracle.y 1992

@@ -20,6 +20,8 @@ void waitTap(int &x, int &y);
 void flushTouch();
 
 void runTouchCalibration();
+// True if the screen is being pressed right now (call at boot to force calibration).
+bool touchHeldAtBoot();
 bool touchCalibrated();
 
 // RGB LED, values 0-255 (handles the active-low wiring).

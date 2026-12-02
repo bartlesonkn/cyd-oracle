@@ -79,6 +79,7 @@ TS_Point simPoint() {
   int lx = s.x, ly = s.y;
   TS_Point p;
   p.x = 200 + lx * (3750 - 200) / 319; p.y = 240 + ly * (3800 - 240) / 239; p.z = 1000;
+  if (getenv("SIMSWAP")) { int16_t t = 4095 - p.x; p.x = p.y; p.y = t; }  // test rotated/inverted panels
   return p;
 }
 
