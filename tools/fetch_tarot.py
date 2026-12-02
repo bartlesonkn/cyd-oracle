@@ -22,13 +22,16 @@ def api(**params):
 
 def find_title(n):
     prefix = "File:RWS Tarot %02d" % n
-    res = api(action="query", list="search", srnamespace=6, srlimit=20,
+    res = api(action="query", list="search", srnamespace=6, srlimit=50,
               srsearch='intitle:"RWS Tarot %02d"' % n)
     titles = [h["title"] for h in res["query"]["search"] if h["title"].startswith(prefix)]
     if not titles:
         sys.exit("no Commons file found for card %d" % n)
-    titles.sort(key=len)
-    return titles[0]
+    # Prefer the scanned originals (.jpg/.png) over vector redraws (.svg).
+    scans = [t for t in titles if not t.lower().endswith(".svg")]
+    pool = scans or titles
+    pool.sort(key=len)
+    return pool[0]
 
 
 def fetch(title):
