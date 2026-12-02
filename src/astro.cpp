@@ -148,3 +148,32 @@ void computeChart(double d, bool withAngles, double latDeg, double lonDeg, Chart
                              -(sind(lst) * cosd(ecl) + tan(latDeg * DEG) * sind(ecl))));
   }
 }
+
+double obliquityDeg(double d) { return 23.4393 - 3.563e-7 * d; }
+
+double localSiderealDeg(double d, double lonDeg) {
+  Elements sun = elementsFor(SUN, d);
+  double ut = (d - floor(d)) * 24.0;
+  return norm360(sun.M + sun.w + 180.0 + ut * 15.0 + lonDeg);
+}
+
+void eclipticToEquatorial(double lon, double lat, double eps, double &ra, double &dec) {
+  double x = cosd(lon) * cosd(lat);
+  double y = sind(lon) * cosd(lat) * cosd(eps) - sind(lat) * sind(eps);
+  double z = sind(lon) * cosd(lat) * sind(eps) + sind(lat) * cosd(eps);
+  ra = norm360(atan2d(y, x));
+  dec = atan2d(z, sqrt(x * x + y * y));
+}
+
+void equatorialToHorizon(double ra, double dec, double lst, double lat, double &alt, double &az) {
+  double ha = lst - ra;
+  double x = cosd(ha) * cosd(dec), y = sind(ha) * cosd(dec), z = sind(dec);
+  double xh = x * sind(lat) - z * cosd(lat);
+  double zh = x * cosd(lat) + z * sind(lat);
+  az = norm360(atan2d(y, xh) + 180.0);   // 0 = north, 90 = east
+  alt = atan2d(zh, sqrt(xh * xh + y * y));
+}
+
+double moonElongation(const Chart &c) { return norm360(c.body[MOON].lon - c.body[SUN].lon); }
+
+double moonIllumination(const Chart &c) { return (1.0 - cosd(moonElongation(c))) / 2.0; }

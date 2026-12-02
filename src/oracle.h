@@ -5,11 +5,37 @@
 
 enum Mood { MOOD_NORMAL, MOOD_MYSTIC, MOOD_HAPPY, MOOD_SURPRISED };
 
-// Colours (RGB565)
-#define COL_GOLD    0xFEA0
-#define COL_VIOLET  0x881F
-#define COL_DIMVIO  0x4010
-#define COL_TEXT    0xFFFF
+// ---- Customisable look (SETUP > ORACLE STYLE) ----
+enum Expression { EXPR_SERENE, EXPR_CHEERFUL, EXPR_MYSTERIOUS, EXPR_STERN, EXPR_COUNT };
+enum EyeStyle   { EYES_ROUND, EYES_ALMOND, EYES_CAT, EYES_ORB, EYES_PIXEL, EYES_COUNT };
+enum MouthStyle { MOUTH_SMILE, MOUTH_LINE, MOUTH_GRIN, MOUTH_NONE, MOUTH_COUNT };
+#define IRIS_COUNT 6
+#define GLOW_COUNT 6
+#define THEME_COUNT 6
+#define SPEED_COUNT 3
+
+struct OracleStyle {
+  uint8_t expression = EXPR_SERENE;
+  uint8_t eyes = EYES_ROUND;
+  uint8_t mouth = MOUTH_SMILE;
+  uint8_t iris = 0;       // eye colour
+  uint8_t glow = 0;       // glow colour (also the RGB LED)
+  uint8_t theme = 0;      // UI colours
+  uint8_t caps = 1;       // 1 = ALL CAPS 8-bit text, 0 = mixed case
+  uint8_t speed = 1;      // text speed: slow / normal / fast
+};
+extern OracleStyle style;
+void loadStyle();
+void saveStyle();
+void applyTheme();
+void styleScreen();      // the customisation screen
+
+// UI colours (RGB565), set by the theme
+extern uint16_t uiAccent, uiDim, uiHighlight, uiText;
+#define COL_GOLD    uiHighlight
+#define COL_VIOLET  uiAccent
+#define COL_DIMVIO  uiDim
+#define COL_TEXT    uiText
 #define COL_DIMTEXT 0x8410
 
 void oracleBegin();
@@ -37,7 +63,9 @@ bool keypadInput(const String &prompt, const String &hint, String &value,
 bool keyboardInput(const String &prompt, String &value, int maxLen,
                    const char *skipLabel = nullptr);
 
-// 8-bit text helpers (font 1 scaled up)
+// 8-bit text helpers (font 1 scaled up). Text follows the ALL CAPS setting
+// unless keepCase is true (keyboard keys and typed text).
+extern bool keepCase;
 void text8(const String &s, int x, int y, uint16_t fg, int size = 2, uint16_t bg = 0);
 void text8c(const String &s, int cx, int y, uint16_t fg, int size = 2, uint16_t bg = 0);
 void button8(int x, int y, int w, int h, const char *label, bool pressed = false,

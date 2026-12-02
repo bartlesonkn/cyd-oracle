@@ -1,6 +1,7 @@
 #include "oracle.h"
 #include "hw.h"
 #include <math.h>
+#include <Preferences.h>
 
 // ---------------------------------------------------------------------------
 // Pixel-art face. Drawn into a 160x70 palette framebuffer and pushed at 2x so
@@ -57,45 +58,169 @@ static void fbRect(int x, int y, int w, int h, uint8_t c) {
     for (int xx = max(0, x); xx < min(FW, x + w); xx++) fb[yy * FW + xx] = c;
 }
 
+// ---------------------------------------------------------------------------
+// Style tables
+// ---------------------------------------------------------------------------
+OracleStyle style;
+uint16_t uiAccent = 0x881F, uiDim = 0x4010, uiHighlight = 0xFEA0, uiText = 0xFFFF;
+bool keepCase = false;
+
+struct RGB { uint8_t r, g, b; };
+static const RGB IRIS_A[IRIS_COUNT] = {{120, 40, 220}, {230, 150, 0}, {0, 160, 80}, {40, 140, 230}, {200, 20, 40}, {130, 130, 150}};
+static const RGB IRIS_B[IRIS_COUNT] = {{180, 110, 255}, {255, 215, 80}, {90, 230, 140}, {140, 210, 255}, {255, 100, 110}, {210, 210, 225}};
+static const RGB GLOWS[GLOW_COUNT] = {{170, 30, 255}, {40, 120, 255}, {40, 230, 90}, {255, 40, 50}, {255, 180, 20}, {220, 220, 255}};
+struct Theme { uint16_t accent, dim, highlight, text; };
+static const Theme THEMES[THEME_COUNT] = {
+  {0x881F, 0x4010, 0xFEA0, 0xFFFF},   // midnight violet
+  {0xC4A0, 0x5200, 0xFFE0, 0xFFFF},   // black and gold
+  {0x0660, 0x0200, 0xAFE5, 0xFFFF},   // emerald
+  {0xC000, 0x5000, 0xFD20, 0xFFFF},   // crimson
+  {0x3D9F, 0x1088, 0x9FFF, 0xFFFF},   // ice
+  {0x07E0, 0x0200, 0xAFE5, 0x07E0},   // green terminal
+};
+
+void applyTheme() {
+  const Theme &t = THEMES[style.theme % THEME_COUNT];
+  uiAccent = t.accent; uiDim = t.dim; uiHighlight = t.highlight; uiText = t.text;
+}
+
+void loadStyle() {
+  Preferences p;
+  p.begin("style", true);
+  style.expression = p.getUChar("expr", style.expression) % EXPR_COUNT;
+  style.eyes = p.getUChar("eyes", style.eyes) % EYES_COUNT;
+  style.mouth = p.getUChar("mouth", style.mouth) % MOUTH_COUNT;
+  style.iris = p.getUChar("iris", style.iris) % IRIS_COUNT;
+  style.glow = p.getUChar("glow", style.glow) % GLOW_COUNT;
+  style.theme = p.getUChar("theme", style.theme) % THEME_COUNT;
+  style.caps = p.getUChar("caps", style.caps) % 2;
+  style.speed = p.getUChar("speed", style.speed) % SPEED_COUNT;
+  p.end();
+  applyTheme();
+}
+
+void saveStyle() {
+  Preferences p;
+  p.begin("style", false);
+  p.putUChar("expr", style.expression); p.putUChar("eyes", style.eyes);
+  p.putUChar("mouth", style.mouth); p.putUChar("iris", style.iris);
+  p.putUChar("glow", style.glow); p.putUChar("theme", style.theme);
+  p.putUChar("caps", style.caps); p.putUChar("speed", style.speed);
+  p.end();
+}
+
+// ---------------------------------------------------------------------------
+// Eyes and mouth
+// ---------------------------------------------------------------------------
+static bool inEye(float x, float y, float cx, float cy, float rx, float ry) {
+  if (style.eyes == EYES_PIXEL) return fabsf(x - cx) <= rx && fabsf(y - cy) <= ry;
+  float qx = (x - cx) / rx, qy = (y - cy) / ry;
+  return qx * qx + qy * qy <= 1.0f;
+}
+
+// Paint a disc (or square in pixel style), clipped to the eye shape.
+static void eyeDisc(float px, float py, float r, uint8_t c, float cx, float cy, float rx, float ry,
+                    float sx = 1.0f) {
+  int x0 = max(0, (int)floorf(px - r * sx)), x1 = min(FW - 1, (int)ceilf(px + r * sx));
+  int y0 = max(0, (int)floorf(py - r)), y1 = min(FH - 1, (int)ceilf(py + r));
+  for (int y = y0; y <= y1; y++)
+    for (int x = x0; x <= x1; x++) {
+      float fx = x + 0.5f, fy = y + 0.5f;
+      bool in;
+      if (style.eyes == EYES_PIXEL) in = fabsf(fx - px) <= r && fabsf(fy - py) <= r;
+      else { float dx = (fx - px) / (r * sx), dy = (fy - py) / r; in = dx * dx + dy * dy <= 1.0f; }
+      if (in && inEye(fx, fy, cx, cy, rx, ry)) fb[y * FW + x] = c;
+    }
+}
+
+static void eyeShape(float cx, float cy, float rx, float ry, uint8_t c) {
+  if (style.eyes == EYES_PIXEL) fbRect((int)(cx - rx), (int)(cy - ry), (int)(2 * rx), (int)(2 * ry), c);
+  else fbEllipse(cx, cy, rx, ry, c);
+}
+
+static float lidAmount() {
+  float lid;
+  switch (style.expression) {
+    case EXPR_CHEERFUL:   lid = 0.0f; break;
+    case EXPR_MYSTERIOUS: lid = 0.36f; break;
+    case EXPR_STERN:      lid = 0.28f; break;
+    default:              lid = 0.14f; break;
+  }
+  if (mood == MOOD_MYSTIC) lid = min(lid + 0.2f, 0.5f);
+  if (mood == MOOD_SURPRISED) lid = 0;
+  return lid;
+}
+
 static void drawEye(float cx, float cy, float open, bool left) {
-  const float rx = 17, ry = 13;
-  float glowPad = 3;
+  float rx = 17, ry = 13;
+  if (style.eyes == EYES_ALMOND) { rx = 19; ry = 9.5f; }
+  if (style.eyes == EYES_ORB) { rx = 12.5f; ry = 12.5f; }
+  if (style.eyes == EYES_PIXEL) { rx = 15; ry = 11; }
+  const float glowPad = 3;
   if (open < 0.12f) {
-    // Closed: a glowing slit.
     fbEllipse(cx, cy + 1, rx + glowPad, 3.5f, P_GLOW1);
-    fbRect((int)(cx - rx), (int)cy, (int)(2 * rx), 2, P_WHITE);
+    fbRect((int)(cx - rx), (int)cy, (int)(2 * rx), 2, style.eyes == EYES_ORB ? P_IRIS2 : P_WHITE);
     return;
   }
   float ery = ry * open;
-  fbEllipse(cx, cy, rx + glowPad + 1, ery + glowPad + 1, P_GLOW1);
-  fbEllipse(cx, cy, rx + glowPad - 1, ery + glowPad - 1, P_GLOW2);
-  fbEllipse(cx, cy, rx, ery, P_WHITE);
-  float ix = cx + lookX * 7, iy = cy + 1.5f + lookY * 4;
-  fbEllipseClip(ix, iy, 8, P_IRIS, cx, cy, rx, ery);
-  fbEllipseClip(ix, iy, 5.5f, P_IRIS2, cx, cy, rx, ery);
-  fbEllipseClip(ix, iy, 3, P_BLACK, cx, cy, rx, ery);
-  fbEllipseClip(ix - 3, iy - 3, 1.6f, P_SHINE, cx, cy, rx, ery);
-  // Upper lid: a calm, attentive look by default, heavy and knowing when mystic.
-  float lid = mood == MOOD_MYSTIC ? 0.36f : mood == MOOD_SURPRISED ? 0.0f : 0.14f;
+  eyeShape(cx, cy, rx + glowPad + 1, ery + glowPad + 1, P_GLOW1);
+  eyeShape(cx, cy, rx + glowPad - 1, ery + glowPad - 1, P_GLOW2);
+  float ix = cx + lookX * (rx * 0.4f), iy = cy + 1.5f + lookY * 4;
+  if (style.eyes == EYES_ORB) {
+    // A glowing orb that brightens towards the gaze point.
+    eyeShape(cx, cy, rx, ery, P_IRIS);
+    eyeDisc(ix, iy, 8, P_IRIS2, cx, cy, rx, ery);
+    eyeDisc(ix - 2, iy - 2, 3, P_SHINE, cx, cy, rx, ery);
+  } else {
+    eyeShape(cx, cy, rx, ery, P_WHITE);
+    float ir = style.eyes == EYES_ALMOND ? 7 : 8;
+    eyeDisc(ix, iy, ir, P_IRIS, cx, cy, rx, ery);
+    eyeDisc(ix, iy, ir - 2.5f, P_IRIS2, cx, cy, rx, ery);
+    if (style.eyes == EYES_CAT) eyeDisc(ix, iy, ir - 1, P_BLACK, cx, cy, rx, ery, 0.25f);  // slit
+    else eyeDisc(ix, iy, 3, P_BLACK, cx, cy, rx, ery);
+    eyeDisc(ix - 3, iy - 3, 1.6f, P_SHINE, cx, cy, rx, ery);
+  }
+
+  // Upper lid. Serene: level with a soft outer droop. Stern: lower at the
+  // inner corner. Mysterious: heavy.
+  float lid = lidAmount();
   if (lid > 0) {
+    int top = (int)(cy - ery - glowPad - 2);
     int lidY = (int)(cy - ery + 2 * ery * lid);
-    fbRect((int)(cx - rx - 5), (int)(cy - ery - 5), (int)(2 * rx + 10), lidY - (int)(cy - ery - 5), P_BLACK);
-    // Lid edge glows, slightly lower towards the outer corner for a gentle expression.
-    for (int x = -(int)rx + 2; x <= (int)rx - 2; x++) {
-      float outer = left ? -x / rx : x / rx;      // -1 inner .. 1 outer
-      int y = lidY + (int)(outer > 0 ? outer * 1.5f : 0);
-      if (y > lidY) fbRect((int)cx + x, lidY, 1, y - lidY, P_BLACK);
-      fbRect((int)cx + x, y, 1, 1, P_GLOW2);
+    for (int x = -(int)(rx + glowPad + 1); x <= (int)(rx + glowPad + 1); x++) {
+      float t = x / rx;
+      float outer = left ? -t : t;            // -1 inner .. 1 outer
+      float slant = style.expression == EXPR_STERN ? (-outer) * 2.5f : (outer > 0 ? outer * 1.5f : 0);
+      int y = lidY + (int)slant;
+      fbRect((int)cx + x, top, 1, y - top, P_BLACK);
+      if (fabsf(t) <= 0.95f) fbRect((int)cx + x, y, 1, 1, P_GLOW2);
+    }
+  }
+  // Cheerful (or happy mood): lower lid pushes up into a smiling eye.
+  if (style.expression == EXPR_CHEERFUL || mood == MOOD_HAPPY) {
+    for (int x = -(int)(rx + glowPad); x <= (int)(rx + glowPad); x++) {
+      float t = x / (rx + glowPad);
+      int y = (int)(cy + ery * 0.62f + ery * 0.45f * t * t);
+      fbRect((int)cx + x, y + 1, 1, (int)(cy + ery + glowPad + 3) - y, P_BLACK);
+      if (fabsf(t) < 0.9f) fbRect((int)cx + x, y, 1, 1, P_GLOW2);
     }
   }
 }
 
 static void drawMouth(float cx, float cy) {
+  if (style.mouth == MOUTH_NONE) return;
   if (talking && mouthOpen > 0.08f) {
+    float w = style.mouth == MOUTH_GRIN ? 12 : 10;
     float h = 1.5f + mouthOpen * 4.5f;
-    fbEllipse(cx, cy, 10 + 2, h + 2, P_GLOW1);
-    fbEllipse(cx, cy, 10, h, P_WHITE);
-    fbEllipse(cx, cy, 8, h - 1.5f, P_MOUTH);
+    if (style.eyes == EYES_PIXEL) {
+      fbRect((int)(cx - w - 2), (int)(cy - h - 2), (int)(2 * w + 4), (int)(2 * h + 4), P_GLOW1);
+      fbRect((int)(cx - w), (int)(cy - h), (int)(2 * w), (int)(2 * h), P_WHITE);
+      fbRect((int)(cx - w + 2), (int)(cy - h + 1.5f), (int)(2 * w - 4), (int)(2 * h - 3), P_MOUTH);
+      return;
+    }
+    fbEllipse(cx, cy, w + 2, h + 2, P_GLOW1);
+    fbEllipse(cx, cy, w, h, P_WHITE);
+    fbEllipse(cx, cy, w - 2, h - 1.5f, P_MOUTH);
     return;
   }
   if (mood == MOOD_SURPRISED) {
@@ -103,16 +228,30 @@ static void drawMouth(float cx, float cy) {
     fbEllipse(cx, cy, 4, 4, P_MOUTH);
     return;
   }
-  // Smile: a thick parabola. Happy = wider and deeper.
-  // Small, composed smile: serious but kind.
-  float w = (mood == MOOD_HAPPY) ? 14 : 11;
-  float depth = (mood == MOOD_HAPPY) ? 3.5f : 2.0f;
-  if (mood == MOOD_MYSTIC) { w = 10; depth = 1.0f; }
+  float w = 11, depth = 2.0f;
+  switch (style.expression) {
+    case EXPR_CHEERFUL:   w = 13; depth = 4.0f; break;
+    case EXPR_MYSTERIOUS: w = 10; depth = 1.0f; break;
+    case EXPR_STERN:      w = 10; depth = 0.6f; break;
+    default: break;
+  }
+  if (mood == MOOD_HAPPY) depth += 1.5f;
+  if (mood == MOOD_MYSTIC) depth *= 0.5f;
+  if (style.mouth == MOUTH_LINE) depth = 0;
+  if (style.mouth == MOUTH_GRIN) { w += 3; depth += 2.5f; }
   for (int x = -(int)w; x <= (int)w; x++) {
-    // Middle of the mouth sits lowest, the corners turn up.
     int y = (int)(cy - 3 + depth * (1.0f - (float)(x * x) / (w * w)) + 0.5f);
-    fbRect((int)cx + x, y - 1, 1, 4, P_GLOW1);
-    fbRect((int)cx + x, y, 1, 2, P_WHITE);
+    if (style.mouth == MOUTH_GRIN) {
+      // Open grin: lips along the top, dark inside, white curve below.
+      int top = (int)(cy - 3);
+      fbRect((int)cx + x, top - 1, 1, y - top + 4, P_GLOW1);
+      fbRect((int)cx + x, top, 1, 1, P_WHITE);
+      if (y > top + 1) fbRect((int)cx + x, top + 1, 1, y - top - 1, P_MOUTH);
+      fbRect((int)cx + x, y, 1, 2, P_WHITE);
+    } else {
+      fbRect((int)cx + x, y - 1, 1, 4, P_GLOW1);
+      fbRect((int)cx + x, y, 1, 2, P_WHITE);
+    }
   }
 }
 
@@ -134,16 +273,19 @@ static void pushFace() {
 
 static void updatePalette(uint32_t now) {
   float breath = 0.5f + 0.5f * sinf(now / 700.0f);
+  const RGB &g = GLOWS[style.glow % GLOW_COUNT];
+  float k1 = 0.25f + 0.2f * breath, k2 = 0.65f + 0.3f * breath;
   pal[P_BLACK] = 0x0000;
-  pal[P_GLOW1] = rgb(40 + 30 * breath, 0, 70 + 50 * breath);
-  pal[P_GLOW2] = rgb(110 + 60 * breath, 20, 190 + 50 * breath);
-  pal[P_WHITE] = rgb(235, 225, 255);
-  pal[P_IRIS]  = mood == MOOD_MYSTIC ? rgb(255, 170, 0) : rgb(120, 40, 220);
-  pal[P_IRIS2] = mood == MOOD_MYSTIC ? rgb(255, 220, 90) : rgb(180, 110, 255);
+  pal[P_GLOW1] = rgb(g.r * k1, g.g * k1, g.b * k1);
+  pal[P_GLOW2] = rgb(g.r * k2, g.g * k2, g.b * k2);
+  pal[P_WHITE] = rgb(235, 228, 250);
+  const RGB &a = IRIS_A[style.iris % IRIS_COUNT], &b = IRIS_B[style.iris % IRIS_COUNT];
+  pal[P_IRIS]  = rgb(a.r, a.g, a.b);
+  pal[P_IRIS2] = rgb(b.r, b.g, b.b);
   pal[P_SHINE] = rgb(255, 255, 255);
-  pal[P_MOUTH] = rgb(60, 0, 40);
-  if (talking) ledColor(30 + 90 * mouthOpen, 0, 60 + 120 * mouthOpen);
-  else ledColor(8 + 20 * breath, 0, 16 + 40 * breath);
+  pal[P_MOUTH] = rgb(g.r / 5, g.g / 8, g.b / 6);
+  float l = talking ? 0.25f + 0.55f * mouthOpen : 0.04f + 0.12f * breath;
+  ledColor(g.r * l, g.g * l, g.b * l);
 }
 
 void faceTick() {
@@ -191,7 +333,7 @@ void text8(const String &s, int x, int y, uint16_t fg, int size, uint16_t bg) {
   tft.setTextSize(size);
   tft.setTextColor(fg, bg);
   tft.setTextDatum(TL_DATUM);
-  String u = s; u.toUpperCase();
+  String u = s; if (style.caps && !keepCase) u.toUpperCase();
   tft.drawString(u, x, y);
 }
 
@@ -200,7 +342,7 @@ void text8c(const String &s, int cx, int y, uint16_t fg, int size, uint16_t bg) 
   tft.setTextSize(size);
   tft.setTextColor(fg, bg);
   tft.setTextDatum(TC_DATUM);
-  String u = s; u.toUpperCase();
+  String u = s; if (style.caps && !keepCase) u.toUpperCase();
   tft.drawString(u, cx, y);
   tft.setTextDatum(TL_DATUM);
 }
@@ -311,7 +453,7 @@ void speak(const String &text) {
     while (i < n && row < LINES_PER_PAGE) {
       if (lines[i] == "\f") { i++; if (row > 0) break; else continue; }
       String ln = lines[i++];
-      ln.toUpperCase();
+      if (style.caps) ln.toUpperCase();
       int col = 0;
       for (unsigned k = 0; k < ln.length(); k++) {
         char c = ln[k];
@@ -322,10 +464,11 @@ void speak(const String &text) {
         col++;
         if (!fast) {
           talking = true;
-          bool vowel = strchr("AEIOUY", c) != nullptr;
+          bool vowel = strchr("AEIOUYaeiouy", c) != nullptr;
           if (c == ' ' || c == '.' || c == ',') mouthOpen = 0.05f;
           else mouthOpen = vowel ? 0.6f + random(40) / 100.0f : 0.2f + random(30) / 100.0f;
-          uint32_t until = millis() + (c == '.' || c == ',' ? 120 : 28);
+          static const uint8_t CHAR_MS[SPEED_COUNT] = {50, 28, 12};
+          uint32_t until = millis() + (c == '.' || c == ',' ? 120 : CHAR_MS[style.speed % SPEED_COUNT]);
           while (millis() < until) {
             faceTick();
             int tx, ty; uint32_t hold;
@@ -359,13 +502,13 @@ void speak(const String &text) {
 
 int ask(const String &prompt, const char *const *options, int n) {
   String lines[4];
-  int nl = wrapText(prompt, lines, 2);
+  int nl = wrapText(prompt, lines, n > 4 ? 1 : 2);
   dialogBox();
   flushTouch();
   tft.setTextFont(1); tft.setTextSize(2);
   bool gold = false;
   for (int r = 0; r < nl; r++) {
-    String ln = lines[r]; ln.toUpperCase();
+    String ln = lines[r]; if (style.caps) ln.toUpperCase();
     int col = 0;
     for (unsigned k = 0; k < ln.length(); k++) {
       char c = ln[k];
@@ -375,22 +518,28 @@ int ask(const String &prompt, const char *const *options, int n) {
       tft.print(c);
       col++;
       talking = true;
-      mouthOpen = strchr("AEIOUY", c) ? 0.8f : (c == ' ' ? 0.05f : 0.3f);
+      mouthOpen = strchr("AEIOUYaeiouy", c) ? 0.8f : (c == ' ' ? 0.05f : 0.3f);
       uint32_t until = millis() + 22;
       while (millis() < until) faceTick();
     }
   }
   talking = false; mouthOpen = 0;
-  const int by = BOX_Y + 50, bh = 36, gap = 6;
-  int bw = (308 - gap * (n - 1)) / n;
-  for (int k = 0; k < n; k++) button8(6 + k * (bw + gap), by, bw, bh, options[k]);
+  // Up to 4 buttons in one row; 5-6 buttons in two rows of 3.
+  const int gap = 6;
+  int perRow = n <= 4 ? n : 3;
+  int rows = (n + perRow - 1) / perRow;
+  const int bh = rows == 1 ? 36 : 28;
+  const int by0 = rows == 1 ? BOX_Y + 50 : BOX_Y + 28;
+  int bw = (308 - gap * (perRow - 1)) / perRow;
+  auto bx = [&](int k) { return 6 + (k % perRow) * (bw + gap); };
+  auto byk = [&](int k) { return by0 + (k / perRow) * (bh + 4); };
+  for (int k = 0; k < n; k++) button8(bx(k), byk(k), bw, bh, options[k]);
   while (true) {
     int x, y;
     if (idleUntilTap(x, y)) {
       for (int k = 0; k < n; k++) {
-        int bx = 6 + k * (bw + gap);
-        if (x >= bx && x < bx + bw && y >= by - 6 && y < by + bh + 6) {
-          button8(bx, by, bw, bh, options[k], true);
+        if (x >= bx(k) && x < bx(k) + bw && y >= byk(k) - 2 && y < byk(k) + bh + 2) {
+          button8(bx(k), byk(k), bw, bh, options[k], true);
           delay(120);
           return k;
         }
@@ -403,7 +552,7 @@ int menuList(const char *title, const char *const *options, int n) {
   setLandscape();
   tft.fillScreen(TFT_BLACK);
   text8c(title, 160, 8, COL_GOLD, 2);
-  const int y0 = 32, rh = 34;
+  const int y0 = 32, rh = n <= 6 ? 34 : 29;
   for (int k = 0; k < n; k++) button8(10, y0 + k * rh, 300, rh - 4, options[k]);
   flushTouch();
   while (true) {
@@ -487,14 +636,24 @@ bool keypadInput(const String &prompt, const String &hint, String &value,
 // ---------------------------------------------------------------------------
 // QWERTY keyboard
 // ---------------------------------------------------------------------------
+static bool keyboardImpl(const String &prompt, String &value, int maxLen, const char *skipLabel);
+
 bool keyboardInput(const String &prompt, String &value, int maxLen, const char *skipLabel) {
+  bool ok = keyboardImpl(prompt, value, maxLen, skipLabel);
+  keepCase = false;
+  return ok;
+}
+
+static bool keyboardImpl(const String &prompt, String &value, int maxLen, const char *skipLabel) {
   static const char *rowsLower[3] = {"qwertyuiop", "asdfghjkl'", "zxcvbnm.-_"};
   static const char *rowsUpper[3] = {"QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM,!?"};
   static const char *rowsSym[3]   = {"1234567890", "@#$%&*()+=", "/\\:;<>[]~^"};
   int page = 0;  // 0 lower, 1 upper, 2 symbols
   setLandscape();
   tft.fillScreen(TFT_BLACK);
+  keepCase = false;
   promptHeader(prompt, "");
+  keepCase = true;   // keys and typed text show real upper/lower case
   const int vy = 40, vh = 30;
   drawValueBox(value, vy, vh);
   const int ky = 76, kw = 30, kh = 30, gap = 1, kx = 5;
@@ -535,5 +694,90 @@ bool keyboardInput(const String &prompt, String &value, int maxLen, const char *
     } else if (skipLabel && y >= by + kh + 3) {
       return false;
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Customisation screen
+// ---------------------------------------------------------------------------
+static const char *const CAT_NAMES[] = {"Expression", "Eyes", "Mouth", "Eye colour",
+                                        "Glow", "UI theme", "Text", "Text speed"};
+static const int CAT_COUNT = 8;
+static const char *const EXPR_NAMES[EXPR_COUNT] = {"Serene", "Cheerful", "Mysterious", "Stern"};
+static const char *const EYE_NAMES[EYES_COUNT] = {"Round", "Almond", "Cat", "Glowing orbs", "Pixel"};
+static const char *const MOUTH_NAMES[MOUTH_COUNT] = {"Smile", "Straight", "Grin", "No mouth"};
+static const char *const IRIS_NAMES[IRIS_COUNT] = {"Violet", "Gold", "Emerald", "Ice blue", "Crimson", "Silver"};
+static const char *const GLOW_NAMES[GLOW_COUNT] = {"Purple", "Blue", "Green", "Red", "Gold", "White"};
+static const char *const THEME_NAMES[THEME_COUNT] = {"Midnight", "Black+gold", "Emerald", "Crimson", "Ice", "Terminal"};
+static const char *const CAPS_NAMES[2] = {"Mixed case", "ALL CAPS"};
+static const char *const SPEED_NAMES[SPEED_COUNT] = {"Slow", "Normal", "Fast"};
+
+static uint8_t *catField(int c, int &count, const char *const *&names) {
+  switch (c) {
+    case 0: count = EXPR_COUNT;  names = EXPR_NAMES;  return &style.expression;
+    case 1: count = EYES_COUNT;  names = EYE_NAMES;   return &style.eyes;
+    case 2: count = MOUTH_COUNT; names = MOUTH_NAMES; return &style.mouth;
+    case 3: count = IRIS_COUNT;  names = IRIS_NAMES;  return &style.iris;
+    case 4: count = GLOW_COUNT;  names = GLOW_NAMES;  return &style.glow;
+    case 5: count = THEME_COUNT; names = THEME_NAMES; return &style.theme;
+    case 6: count = 2;           names = CAPS_NAMES;  return &style.caps;
+    default: count = SPEED_COUNT; names = SPEED_NAMES; return &style.speed;
+  }
+}
+
+static void drawStyleControls(int cat) {
+  dialogBox();
+  int count; const char *const *names;
+  uint8_t *f = catField(cat, count, names);
+  const int r1 = BOX_Y + 6, r2 = BOX_Y + 36, r3 = BOX_Y + 66, h = 26;
+  button8(8, r1, 40, h, "<");
+  button8(272, r1, 40, h, ">");
+  text8c(CAT_NAMES[cat], 160, r1 + 5, COL_GOLD, 2);
+  button8(8, r2, 40, h, "-");
+  button8(272, r2, 40, h, "+");
+  keepCase = true;   // show names as written (e.g. "ALL CAPS" vs "Mixed case")
+  text8c(names[*f % count], 160, r2 + 5, COL_TEXT, 2);
+  keepCase = false;
+  button8(8, r3, 148, h, "HEAR ME");
+  button8(164, r3, 148, h, "DONE", false, COL_GOLD);
+}
+
+void styleScreen() {
+  oracleScreen();
+  setMood(MOOD_HAPPY);
+  speak("I present myself however you prefer. Change my eyes, my smile and my colours, then tap DONE.");
+  setMood(MOOD_NORMAL);
+  int cat = 0;
+  drawStyleControls(cat);
+  flushTouch();
+  const int r1 = BOX_Y + 6, r2 = BOX_Y + 36, r3 = BOX_Y + 66, h = 26;
+  while (true) {
+    int x, y;
+    if (!pollTap(x, y)) { faceTick(); continue; }
+    int count; const char *const *names;
+    uint8_t *f = catField(cat, count, names);
+    if (y >= r1 && y < r1 + h + 2) {
+      if (x < 80) cat = (cat + CAT_COUNT - 1) % CAT_COUNT;
+      else if (x > 240) cat = (cat + 1) % CAT_COUNT;
+      else continue;
+    } else if (y >= r2 && y < r2 + h + 2) {
+      if (x < 80) *f = (*f + count - 1) % count;
+      else if (x > 240 || (x >= 80 && x <= 240)) *f = (*f + 1) % count;
+      if (cat == 5) applyTheme();
+    } else if (y >= r3) {
+      if (x < 160) {
+        speak("Is this how you see me? Tap DONE when I look right.");
+      } else {
+        saveStyle();
+        oracleScreen();
+        setMood(MOOD_HAPPY);
+        speak("So be it. This is how I will appear to you.");
+        setMood(MOOD_NORMAL);
+        return;
+      }
+    } else continue;
+    // Redraw (a theme change recolours the whole screen).
+    if (cat == 5) { tft.fillRect(0, BOX_Y, 320, BOX_H, TFT_BLACK); }
+    drawStyleControls(cat);
   }
 }

@@ -7,43 +7,126 @@
 
 Profile profile;
 
-void loadProfile() {
+// ---- People: up to MAX_PEOPLE profiles, each in its own NVS namespace ----
+static int activeSlot = 0;
+
+static String slotNs(int i) { return String("p") + i; }
+
+static void readProfile(const char *nsName, Profile &pr) {
   Preferences p;
-  p.begin("oracle", true);
-  profile.valid = p.getBool("valid", false);
-  p.getString("name", profile.name, sizeof(profile.name));
-  profile.year = p.getInt("y", 2000);
-  profile.month = p.getInt("mo", 1);
-  profile.day = p.getInt("d", 1);
-  profile.timeKnown = p.getBool("tk", false);
-  profile.hour = p.getInt("h", 12);
-  profile.minute = p.getInt("mi", 0);
-  profile.birthTz = p.getFloat("btz", 0);
-  profile.placeKnown = p.getBool("pk", false);
-  profile.lat = p.getFloat("lat", 0);
-  profile.lon = p.getFloat("lon", 0);
-  profile.homeTz = p.getFloat("htz", 0);
+  p.begin(nsName, true);
+  pr.valid = p.getBool("valid", false);
+  p.getString("name", pr.name, sizeof(pr.name));
+  pr.year = p.getInt("y", 2000);
+  pr.month = p.getInt("mo", 1);
+  pr.day = p.getInt("d", 1);
+  pr.timeKnown = p.getBool("tk", false);
+  pr.hour = p.getInt("h", 12);
+  pr.minute = p.getInt("mi", 0);
+  pr.birthTz = p.getFloat("btz", 0);
+  pr.placeKnown = p.getBool("pk", false);
+  pr.lat = p.getFloat("lat", 0);
+  pr.lon = p.getFloat("lon", 0);
+  pr.homeTz = p.getFloat("htz", 0);
+  pr.homeKnown = p.getBool("hk", false);
+  pr.homeLat = p.getFloat("hlat", 0);
+  pr.homeLon = p.getFloat("hlon", 0);
   p.end();
 }
 
-void saveProfile() {
+static void writeProfile(const char *nsName, const Profile &pr) {
   Preferences p;
-  p.begin("oracle", false);
-  p.putBool("valid", profile.valid);
-  p.putString("name", profile.name);
-  p.putInt("y", profile.year);
-  p.putInt("mo", profile.month);
-  p.putInt("d", profile.day);
-  p.putBool("tk", profile.timeKnown);
-  p.putInt("h", profile.hour);
-  p.putInt("mi", profile.minute);
-  p.putFloat("btz", profile.birthTz);
-  p.putBool("pk", profile.placeKnown);
-  p.putFloat("lat", profile.lat);
-  p.putFloat("lon", profile.lon);
-  p.putFloat("htz", profile.homeTz);
+  p.begin(nsName, false);
+  p.putBool("valid", pr.valid);
+  p.putString("name", pr.name);
+  p.putInt("y", pr.year);
+  p.putInt("mo", pr.month);
+  p.putInt("d", pr.day);
+  p.putBool("tk", pr.timeKnown);
+  p.putInt("h", pr.hour);
+  p.putInt("mi", pr.minute);
+  p.putFloat("btz", pr.birthTz);
+  p.putBool("pk", pr.placeKnown);
+  p.putFloat("lat", pr.lat);
+  p.putFloat("lon", pr.lon);
+  p.putFloat("htz", pr.homeTz);
+  p.putBool("hk", pr.homeKnown);
+  p.putFloat("hlat", pr.homeLat);
+  p.putFloat("hlon", pr.homeLon);
   p.end();
 }
+
+static bool slotValid(int i) {
+  Preferences p;
+  p.begin(slotNs(i).c_str(), true);
+  bool v = p.getBool("valid", false);
+  p.end();
+  return v;
+}
+
+int listPeople(int *slots) {
+  int n = 0;
+  for (int i = 0; i < MAX_PEOPLE; i++) if (slotValid(i)) slots[n++] = i;
+  return n;
+}
+
+String personName(int slot) {
+  Profile pr;
+  readProfile(slotNs(slot).c_str(), pr);
+  return pr.name[0] ? String(pr.name) : String("Seeker ") + (slot + 1);
+}
+
+int activePerson() { return activeSlot; }
+
+void selectPerson(int slot) {
+  activeSlot = slot;
+  Preferences p;
+  p.begin("people", false);
+  p.putInt("active", slot);
+  p.end();
+  readProfile(slotNs(slot).c_str(), profile);
+}
+
+int newPersonSlot() {
+  for (int i = 0; i < MAX_PEOPLE; i++)
+    if (!slotValid(i)) { activeSlot = i; profile = Profile(); return i; }
+  return -1;
+}
+
+void deletePerson(int slot) {
+  Preferences p;
+  p.begin(slotNs(slot).c_str(), false);
+  p.clear();
+  p.end();
+  if (slot == activeSlot) {
+    int slots[MAX_PEOPLE];
+    int n = listPeople(slots);
+    if (n) selectPerson(slots[0]);
+    else { activeSlot = 0; profile = Profile(); }
+  }
+}
+
+void loadProfile() {
+  // One-time migration from the single-profile firmware.
+  if (!slotValid(0)) {
+    Profile old;
+    readProfile("oracle", old);
+    if (old.valid) writeProfile("p0", old);
+  }
+  Preferences p;
+  p.begin("people", true);
+  int a = p.getInt("active", 0);
+  p.end();
+  int slots[MAX_PEOPLE];
+  int n = listPeople(slots);
+  bool ok = false;
+  for (int i = 0; i < n; i++) if (slots[i] == a) ok = true;
+  if (!ok) a = n ? slots[0] : 0;
+  activeSlot = a;
+  readProfile(slotNs(a).c_str(), profile);
+}
+
+void saveProfile() { writeProfile(slotNs(activeSlot).c_str(), profile); }
 
 void natalChart(Chart &out) {
   // Unknown birth time: use local noon, the traditional compromise (the
@@ -54,7 +137,7 @@ void natalChart(Chart &out) {
   computeChart(d, profile.timeKnown && profile.placeKnown, profile.lat, profile.lon, out);
 }
 
-static double nowDayNumber() {
+double nowDayNumber() {
   time_t t = time(nullptr);
   // Unix day 0 (1970-01-01 0h UT) is Schlyter day -10956.
   return -10956.0 + (double)t / 86400.0;
@@ -62,6 +145,12 @@ static double nowDayNumber() {
 
 void transitChart(Chart &out) {
   computeChart(nowDayNumber(), profile.placeKnown, profile.lat, profile.lon, out);
+}
+
+bool skyLocation(float &lat, float &lon) {
+  if (profile.homeKnown) { lat = profile.homeLat; lon = profile.homeLon; return true; }
+  if (profile.placeKnown) { lat = profile.lat; lon = profile.lon; return true; }
+  return false;
 }
 
 bool clockValid() { return time(nullptr) > 1700000000; }

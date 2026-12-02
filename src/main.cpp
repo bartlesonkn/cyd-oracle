@@ -7,6 +7,8 @@
 #include "texts.h"
 #include "chartview.h"
 #include "tarot.h"
+#include "moon.h"
+#include "sky.h"
 
 static int daysInMonth(int y, int m) {
   static const int D[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
@@ -93,6 +95,17 @@ static void enterBirthData() {
             true, true, nullptr, fmtNum(editing ? p.homeTz : p.birthTz));
   p.homeTz = f;
 
+  // Where you live now, for tonight's sky map.
+  p.homeKnown = askNumber("LATITUDE where you live now?", "For the sky map. North +, South -",
+                          -90, 90, f, true, true, "SAME AS BIRTH",
+                          editing && p.homeKnown ? fmtNum(p.homeLat) : "");
+  if (p.homeKnown) {
+    p.homeLat = f;
+    askNumber("LONGITUDE where you live now?", "East +, West -", -180, 180, f, true, true, nullptr,
+              editing && p.homeKnown ? fmtNum(p.homeLon) : "");
+    p.homeLon = f;
+  }
+
   p.valid = true;
   profile = p;
   saveProfile();
@@ -159,15 +172,88 @@ static void wifiSetup() {
   else speak("I could not reach the stars over that WiFi. Check the password and try again.");
 }
 
+static String whoName() { return profile.name[0] ? String(profile.name) : String("seeker"); }
+
+static void welcomeNewPerson() {
+  Chart natal;
+  natalChart(natal);
+  oracleScreen();
+  setMood(MOOD_HAPPY);
+  String msg = "Thank you, ^" + whoName() + "^. I will remember you. " + bigThree(natal);
+  if (!profile.timeKnown) msg += " Without your birth time, your rising sign stays hidden.";
+  speak(msg);
+  setMood(MOOD_NORMAL);
+}
+
+static void addPerson() {
+  if (newPersonSlot() < 0) {
+    oracleScreen();
+    speak("My memory holds five souls at most. Forget someone first.");
+    return;
+  }
+  oracleScreen();
+  speak("A new seeker. Tell me the moment you were born.");
+  enterBirthData();
+  welcomeNewPerson();
+}
+
+// "Who seeks the Oracle?" Returns false if cancelled.
+static bool pickPerson(const char *title, bool allowNew, bool allowCancel, int &chosen) {
+  int slots[MAX_PEOPLE];
+  int n = listPeople(slots);
+  static String names[MAX_PEOPLE];
+  const char *opts[MAX_PEOPLE + 2];
+  int k = 0;
+  for (int i = 0; i < n; i++) { names[i] = personName(slots[i]); opts[k++] = names[i].c_str(); }
+  int newIdx = -1, cancelIdx = -1;
+  if (allowNew && n < MAX_PEOPLE) { newIdx = k; opts[k++] = "SOMEONE NEW"; }
+  if (allowCancel && k < 6) { cancelIdx = k; opts[k++] = "CANCEL"; }
+  int c = menuList(title, opts, k);
+  if (c == cancelIdx) return false;
+  if (c == newIdx) { chosen = -1; return true; }
+  chosen = slots[c];
+  return true;
+}
+
+static void peopleMenu() {
+  while (true) {
+    static const char *const opts[] = {"SWITCH PERSON", "ADD PERSON", "FORGET A PERSON", "BACK"};
+    int c = menuList("PEOPLE", opts, 4);
+    int slot;
+    if (c == 0) {
+      if (pickPerson("Who seeks the Oracle?", true, true, slot)) {
+        if (slot < 0) addPerson(); else selectPerson(slot);
+        return;
+      }
+    } else if (c == 1) {
+      addPerson();
+      return;
+    } else if (c == 2) {
+      if (pickPerson("Forget whom?", false, true, slot)) {
+        oracleScreen();
+        static const char *const yn[] = {"FORGET", "KEEP"};
+        String q = "Forget ^" + personName(slot) + "^ forever?";
+        if (ask(q, yn, 2) == 0) {
+          deletePerson(slot);
+          int slots[MAX_PEOPLE];
+          if (listPeople(slots) == 0) { addPerson(); return; }
+        }
+      }
+    } else return;
+  }
+}
+
 static void setupMenu() {
   while (true) {
-    static const char *const opts[] = {"EDIT BIRTH DATA", "WIFI + TIME SYNC", "SET DATE AND TIME",
-                                       "CALIBRATE TOUCH", "BACK"};
-    int c = menuList("SETUP", opts, 5);
-    if (c == 0) enterBirthData();
-    else if (c == 1) wifiSetup();
-    else if (c == 2) enterDate();
-    else if (c == 3) runTouchCalibration();
+    static const char *const opts[] = {"ORACLE STYLE", "PEOPLE", "EDIT BIRTH DATA", "WIFI + TIME SYNC",
+                                       "SET DATE AND TIME", "CALIBRATE TOUCH", "BACK"};
+    int c = menuList("SETUP", opts, 7);
+    if (c == 0) styleScreen();
+    else if (c == 1) { peopleMenu(); return; }
+    else if (c == 2) enterBirthData();
+    else if (c == 3) wifiSetup();
+    else if (c == 4) enterDate();
+    else if (c == 5) runTouchCalibration();
     else return;
   }
 }
@@ -189,6 +275,7 @@ static bool ensureClock() {
 void setup() {
   Serial.begin(115200);
   hwBegin();
+  loadStyle();
   loadProfile();
   oracleBegin();
 
@@ -197,21 +284,22 @@ void setup() {
   oracleScreen();
   if (wifiHaveCreds()) syncWithFace();
 
-  if (!profile.valid) {
+  int slots[MAX_PEOPLE];
+  int n = listPeople(slots);
+  if (n == 0) {
     setMood(MOOD_HAPPY);
     speak("Greetings, seeker. I am the ^Oracle^. I read the sky as it was the moment you were born."
           "|To draw your chart I need your birthday, the time you were born, and where. Shall we begin?");
     setMood(MOOD_NORMAL);
+    newPersonSlot();
     enterBirthData();
-    Chart natal;
-    natalChart(natal);
+    welcomeNewPerson();
     oracleScreen();
-    setMood(MOOD_HAPPY);
-    String who = profile.name[0] ? String(profile.name) : String("seeker");
-    String msg = "Thank you, ^" + who + "^. " + bigThree(natal);
-    if (!profile.timeKnown) msg += " Without your birth time, your rising sign stays hidden.";
-    speak(msg);
-    setMood(MOOD_NORMAL);
+    speak("One more thing. I present myself however you prefer. You can change my look any time in ^SETUP^, under ^ORACLE STYLE^.");
+  } else if (n > 1) {
+    int slot;
+    pickPerson("Who seeks the Oracle?", true, false, slot);
+    if (slot < 0) addPerson(); else selectPerson(slot);
   }
   ensureClock();
 }
@@ -219,16 +307,15 @@ void setup() {
 void loop() {
   oracleScreen();
   static const char *const GREET[] = {
-    "Welcome back, %s. What shall I reveal?",
-    "The stars are restless, %s. Choose.",
-    "Ah, %s. The veil is thin today.",
-    "I have been waiting, %s. Ask.",
+    "Welcome back, %s.",
+    "Ah, %s. Choose.",
+    "I see you, %s.",
+    "Ask, %s.",
   };
   char buf[96];
-  String who = profile.name[0] ? String(profile.name) : String("seeker");
-  snprintf(buf, sizeof(buf), GREET[random(4)], ("^" + who + "^").c_str());
-  static const char *const MENU[] = {"CHART", "TODAY", "TAROT", "SETUP"};
-  int c = ask(buf, MENU, 4);
+  snprintf(buf, sizeof(buf), GREET[random(4)], ("^" + whoName() + "^").c_str());
+  static const char *const MENU[] = {"CHART", "TODAY", "TAROT", "SKY", "MOON", "MORE"};
+  int c = ask(buf, MENU, 6);
 
   Chart natal, now;
   natalChart(natal);
@@ -246,7 +333,36 @@ void loop() {
     if (!ensureClock()) return;
     transitChart(now);
     tarotDraw(natal, now);
+  } else if (c == 3) {
+    if (!ensureClock()) return;
+    float lat, lon;
+    if (!skyLocation(lat, lon)) {
+      float f;
+      if (!askNumber("LATITUDE where you live now?", "North +, South -", -90, 90, f, true, true, "CANCEL", "")) return;
+      profile.homeLat = f;
+      if (!askNumber("LONGITUDE where you live now?", "East +, West -", -180, 180, f, true, true, "CANCEL", "")) return;
+      profile.homeLon = f;
+      profile.homeKnown = true;
+      saveProfile();
+    }
+    showSky();
+  } else if (c == 4) {
+    if (!ensureClock()) return;
+    transitChart(now);
+    showMoon(now);
   } else {
-    setupMenu();
+    static const char *const more[] = {"SWITCH PERSON", "ORACLE STYLE", "SETUP", "BACK"};
+    int m = menuList("MORE", more, 4);
+    if (m == 0) {
+      int slot;
+      if (pickPerson("Who seeks the Oracle?", true, true, slot)) {
+        if (slot < 0) addPerson(); else selectPerson(slot);
+        oracleScreen();
+        setMood(MOOD_HAPPY);
+        speak("Hello, ^" + whoName() + "^. Your stars are ready.");
+        setMood(MOOD_NORMAL);
+      }
+    } else if (m == 1) styleScreen();
+    else if (m == 2) setupMenu();
   }
 }

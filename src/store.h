@@ -13,17 +13,32 @@ struct Profile {
   bool placeKnown = false;
   float lat = 0, lon = 0; // degrees, north / east positive
   float homeTz = 0;       // UTC offset where you live now, hours
+  bool homeKnown = false; // where you live now (for the sky map); falls back to birth place
+  float homeLat = 0, homeLon = 0;
 };
 
 extern Profile profile;
 
-void loadProfile();
-void saveProfile();
+// People (several saved profiles, one active)
+#define MAX_PEOPLE 5
+void loadProfile();            // loads the last active person
+void saveProfile();            // saves `profile` into the active slot
+int listPeople(int *slots);    // fills slot numbers of saved people, returns count
+String personName(int slot);
+int activePerson();
+void selectPerson(int slot);
+int newPersonSlot();           // makes a free slot active with a blank profile; -1 if full
+void deletePerson(int slot);
 
 // Natal chart for the saved profile.
 void natalChart(Chart &out);
 // Chart for "now" (for transits). Angles use the birth place if known.
 void transitChart(Chart &out);
+
+// Days since 2000 Jan 0.0 UT for the current moment.
+double nowDayNumber();
+// Observer location for the sky map: home if known, else birth place.
+bool skyLocation(float &lat, float &lon);
 
 // Clock
 bool clockValid();

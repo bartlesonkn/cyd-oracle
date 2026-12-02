@@ -29,6 +29,15 @@ double astroDayNumber(int year, int month, int day, double utHours);
 // latDeg/lonDeg (east positive) are used only when withAngles is true.
 void computeChart(double d, bool withAngles, double latDeg, double lonDeg, Chart &out);
 
+// Coordinate helpers (degrees)
+double obliquityDeg(double d);
+double localSiderealDeg(double d, double lonDeg);
+void eclipticToEquatorial(double lon, double lat, double eps, double &ra, double &dec);
+void equatorialToHorizon(double ra, double dec, double lstDeg, double latDeg, double &alt, double &az);
+// Moon phase: elongation 0 = new, 180 = full. Illuminated fraction 0..1.
+double moonElongation(const Chart &c);   // 0..360, waxing < 180
+double moonIllumination(const Chart &c);
+
 double norm360(double x);
 // Smallest angular separation 0..180.
 double angDiff(double a, double b);

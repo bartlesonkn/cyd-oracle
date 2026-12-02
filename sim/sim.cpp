@@ -83,6 +83,19 @@ TS_Point simPoint() {
   return p;
 }
 
+// JPEG stand-in: decode the real card with PIL beforehand is overkill; draw a
+// cream card with a dark frame so layout and flipping can be checked.
+#include "TJpg_Decoder.h"
+TJpg_Decoder TJpgDec;
+int TJpg_Decoder::drawJpg(int x, int y, const uint8_t *, uint32_t) {
+  static uint16_t blk[16 * 16];
+  for (int by = 0; by < 320; by += 16) for (int bx = 0; bx < 186; bx += 16) {
+    for (int i = 0; i < 256; i++) { int px = bx + i % 16, py = by + i / 16; blk[i] = (px < 6 || px > 179 || py < 6 || py > 313) ? 0x2104 : (py < 160 ? 0xEF5D : 0xC618); }
+    if (cb) cb(x + bx, y + by, 16, 16, blk);
+  }
+  return 0;
+}
+
 void setup();
 void loop();
 

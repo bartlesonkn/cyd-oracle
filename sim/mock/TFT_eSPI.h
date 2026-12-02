@@ -54,6 +54,9 @@ class TFT_eSPI {
     int bw = (w + 7) / 8;
     for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) if (b[j * bw + i / 8] & (0x80 >> (i & 7))) drawPixel(x + i, y + j, c);
   }
+  void setSwapBytes(bool) {}
+  void pushImage(int x, int y, int w, int h, const uint16_t *d) { for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) drawPixel(x + i, y + j, d[j * w + i]); }
+  void setTextColor(uint16_t f) { fg = f; bg = f; }
   void startWrite() {}
   void endWrite() {}
   void setAddrWindow(int x, int y, int w, int h) { wx = x; wy = y; ww = w; wh = h; wp = 0; }

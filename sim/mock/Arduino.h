@@ -26,6 +26,8 @@ long random(long lo, long hi);
 void randomSeed(unsigned long);
 uint32_t esp_random();
 inline void pinMode(int, int) {}
+#define memcpy_P memcpy
+inline float fminf_(float a, float b) { return a < b ? a : b; }
 void ledcSetup(int, int, int);
 void ledcAttachPin(int, int);
 void ledcWrite(int, int);

@@ -79,7 +79,13 @@ static const Card CARDS[22] = {
 // ------------------------------------------------------------- geometry ----
 static const int CARD_X = 4, CARD_Y = 4, CARD_W = 232, CARD_H = 312;
 static const int ACX = 120, ACY = 150;   // art centre
-static const uint16_t BACK_COL = 0x3008, FRONT_BG = 0x0843, LINE = COL_GOLD, PALE = 0xEF5D;
+static const uint16_t BACK_COL = 0x3008, FRONT_BG = 0x0843, PALE = 0xEF5D;
+#define LINE COL_GOLD
+#if __has_include("tarot_art.h")
+#define FLIP_BG PALE       // real cards have cream borders
+#else
+#define FLIP_BG FRONT_BG
+#endif
 
 static bool flipArt = false;  // reversed card: art rotated 180 degrees
 static inline int AX(int x) { return flipArt ? ACX - x : ACX + x; }
@@ -308,12 +314,49 @@ static void cardFrontBlank(int w) {
   tft.fillRect(CARD_X, CARD_Y, (CARD_W - w) / 2 + 1, CARD_H, TFT_BLACK);
   tft.fillRect(x + w - 1, CARD_Y, CARD_X + CARD_W - (x + w) + 2, CARD_H, TFT_BLACK);
   if (w < 4) return;
-  tft.fillRoundRect(x, CARD_Y, w, CARD_H, 10, FRONT_BG);
+  tft.fillRoundRect(x, CARD_Y, w, CARD_H, 10, FLIP_BG);
   tft.drawRoundRect(x, CARD_Y, w, CARD_H, 10, COL_GOLD);
   if (w > 20) tft.drawRoundRect(x + 6, CARD_Y + 6, w - 12, CARD_H - 12, 6, COL_GOLD);
 }
 
+#if __has_include("tarot_art.h")
+// Real Rider-Waite-Smith (1909) art, embedded as JPEGs.
+#include "tarot_art.h"
+#include <TJpg_Decoder.h>
+#define HAVE_TAROT_ART 1
+static int artX, artY, artW, artH;
+static bool artFlip;
+
+static bool jpgBlock(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
+  if (artFlip) {
+    // Rotate 180 degrees: reverse the block and mirror its position.
+    for (uint32_t i = 0, j = (uint32_t)w * h - 1; i < j; i++, j--) { uint16_t t = bmp[i]; bmp[i] = bmp[j]; bmp[j] = t; }
+    x = artX + artW - (x - artX) - w;
+    y = artY + artH - (y - artY) - h;
+  }
+  tft.pushImage(x, y, w, h, bmp);
+  return true;
+}
+
+static bool drawRealCard(int idx, bool reversed) {
+  const TarotArt &a = TAROT_ART[idx];
+  artW = a.w; artH = a.h;
+  artX = (240 - artW) / 2; artY = (320 - artH) / 2;
+  artFlip = reversed;
+  tft.fillScreen(TFT_BLACK);
+  TJpgDec.setJpgScale(1);
+  TJpgDec.setCallback(jpgBlock);
+  tft.setSwapBytes(true);
+  TJpgDec.drawJpg(artX, artY, a.jpg, a.len);
+  tft.setSwapBytes(false);
+  return true;
+}
+#endif
+
 static void cardFront(int idx, bool reversed) {
+#ifdef HAVE_TAROT_ART
+  if (drawRealCard(idx, reversed)) return;
+#endif
   cardFrontBlank(CARD_W);
   const Card &c = CARDS[idx];
   text8c(c.numeral, 120, 16, COL_GOLD, 3, FRONT_BG);

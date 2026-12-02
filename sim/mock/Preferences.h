@@ -11,6 +11,8 @@ class Preferences {
   bool begin(const char *n, bool) { ns = n; return true; }
   void end() {}
   void clear() { for (auto it = simPrefs.begin(); it != simPrefs.end();) { if (it->first.rfind(ns + ".", 0) == 0) it = simPrefs.erase(it); else ++it; } }
+  uint8_t getUChar(const char *key, uint8_t d) { return has(key) ? atoi(simPrefs[k(key)].c_str()) : d; }
+  void putUChar(const char *key, uint8_t v) { simPrefs[k(key)] = std::to_string(v); }
   bool getBool(const char *key, bool d) { return has(key) ? simPrefs[k(key)] == "1" : d; }
   int getInt(const char *key, int d) { return has(key) ? atoi(simPrefs[k(key)].c_str()) : d; }
   short getShort(const char *key, short d) { return has(key) ? atoi(simPrefs[k(key)].c_str()) : d; }
