@@ -1,91 +1,20 @@
 #include "tarot.h"
+#include "deck.h"
 #include "hw.h"
 #include "oracle.h"
 #include "texts.h"
 #include "store.h"
 #include <math.h>
 
-struct Card { const char *numeral, *name, *keywords, *upright, *reversed; };
-
-static const Card CARDS[22] = {
-  {"0", "The Fool", "beginnings, leaps, innocence",
-   "A new journey starts now. Leap with an open heart, even if you cannot see the whole path.",
-   "Look before you leap. Recklessness or fear of the unknown is holding you back."},
-  {"I", "The Magician", "will, skill, manifestation",
-   "You have every tool you need. Focus your will and turn an idea into something real.",
-   "Talent is scattered or misused. Beware of tricks, including the ones you play on yourself."},
-  {"II", "The High Priestess", "intuition, mystery, silence",
-   "The answer is already inside you. Be still, watch your dreams, and trust what you sense.",
-   "You are ignoring your inner voice. Secrets surface, and the noise needs to quiet down."},
-  {"III", "The Empress", "abundance, nurture, beauty",
-   "Life is fertile. Create, nurture and enjoy the senses. Something you planted is growing.",
-   "You are giving too much or too little. Return to self care before caring for others."},
-  {"IV", "The Emperor", "structure, authority, stability",
-   "Take command. Order, boundaries and a clear plan will protect what you are building.",
-   "Control has become rigidity. Soften, or face a struggle with authority."},
-  {"V", "The Hierophant", "tradition, teaching, belief",
-   "Wisdom comes from a mentor or a tried path. Learn the rules before you break them.",
-   "Question the rules that no longer fit you. Your own path is calling."},
-  {"VI", "The Lovers", "love, union, choice",
-   "A meaningful bond or an important choice. Follow what your heart and values both agree on.",
-   "Imbalance in a relationship, or a choice made against your values. Realign."},
-  {"VII", "The Chariot", "willpower, victory, drive",
-   "Victory through determination. Hold the reins of opposing forces and charge ahead.",
-   "You are pulled in too many directions. Regain control before you push forward."},
-  {"VIII", "Strength", "courage, patience, compassion",
-   "Gentle strength wins today. Tame the wild thing with patience, not force.",
-   "Self doubt is creeping in. Your courage is still there, quieter than usual."},
-  {"IX", "The Hermit", "solitude, wisdom, searching",
-   "Step back and turn inward. A lantern of insight shines brightest in quiet places.",
-   "Too much isolation. It is time to come back and share what you have learned."},
-  {"X", "Wheel of Fortune", "cycles, fate, turning points",
-   "The wheel turns in your favor. Luck and change arrive, ride the momentum.",
-   "A downturn in the cycle. Accept what you cannot control, it will turn again."},
-  {"XI", "Justice", "truth, fairness, cause and effect",
-   "Truth and fairness prevail. Your choices return to you, so choose honestly.",
-   "Something is unfair or unexamined. Take responsibility and seek the truth."},
-  {"XII", "The Hanged Man", "surrender, pause, new view",
-   "Pause and let go. Seeing the world upside down reveals what you missed.",
-   "You are stalling or resisting a needed sacrifice. Stop waiting and decide."},
-  {"XIII", "Death", "endings, transformation, release",
-   "An ending clears the way for rebirth. Release what is finished and make room.",
-   "You are clinging to what has already ended. Change is coming either way."},
-  {"XIV", "Temperance", "balance, moderation, healing",
-   "Blend opposites with patience. The middle way brings healing and calm.",
-   "Excess and haste upset your balance. Slow down and find your center."},
-  {"XV", "The Devil", "temptation, shadow, chains",
-   "Look at what binds you, a habit, a fear, a desire. The chains are looser than they seem.",
-   "You are breaking free. A bad pattern is losing its grip on you."},
-  {"XVI", "The Tower", "upheaval, revelation, awakening",
-   "Sudden change shakes false foundations. What falls was not meant to stand.",
-   "You sense the shake-up coming. Change gently now, before it is forced on you."},
-  {"XVII", "The Star", "hope, renewal, inspiration",
-   "Hope returns after the storm. Heal, dream, and trust that you are guided.",
-   "Your faith is dimmed. Reconnect with what inspires you, the stars still shine."},
-  {"XVIII", "The Moon", "illusion, dreams, the unknown",
-   "Not everything is as it seems. Walk carefully and let intuition light the path.",
-   "Confusion lifts. Fears fade and the truth becomes clear."},
-  {"XIX", "The Sun", "joy, success, vitality",
-   "Pure joy and success. Warmth, clarity and celebration are yours today.",
-   "Your sunshine is behind a cloud. Find the small joys, they are still there."},
-  {"XX", "Judgement", "awakening, calling, reckoning",
-   "A call to rise. Reflect on the past, forgive it, and answer your true calling.",
-   "Self criticism keeps you stuck. Listen to the call instead of the doubt."},
-  {"XXI", "The World", "completion, wholeness, travel",
-   "A cycle completes. Celebrate how far you have come, the world is open to you.",
-   "Almost there. Tie up loose ends before the next chapter begins."}
-};
-
 // ------------------------------------------------------------- geometry ----
-static const int CARD_X = 4, CARD_Y = 4, CARD_W = 232, CARD_H = 312;
-static const int ACX = 120, ACY = 150;   // art centre
-static const uint16_t BACK_COL = 0x3008, FRONT_BG = 0x0843, PALE = 0xEF5D;
+// One card size for front and back. tools/fetch_tarot.py scales every scan to
+// exactly CARD_W x CARD_H so the two faces line up during the flip.
+static const int CARD_W = 184, CARD_H = 316;
+static const int CARD_X = (240 - CARD_W) / 2, CARD_Y = (320 - CARD_H) / 2;
+static const int CORNER = 9;
+static const int ACX = 120, ACY = 150;   // procedural art centre
+static const uint16_t FRONT_BG = 0x0843, PALE = 0xEF5D;
 #define LINE COL_GOLD
-#if __has_include("tarot_art.h")
-#define FLIP_BG PALE       // real cards have cream borders
-#else
-#define FLIP_BG FRONT_BG
-#endif
 
 static bool flipArt = false;  // reversed card: art rotated 180 degrees
 static inline int AX(int x) { return flipArt ? ACX - x : ACX + x; }
@@ -269,54 +198,184 @@ static void drawArt(int n) {
   }
 }
 
-// ------------------------------------------------------- card faces -------
-static void cardBack(int w) {
-  int x = CARD_X + (CARD_W - w) / 2;
-  tft.fillRect(CARD_X, CARD_Y, (CARD_W - w) / 2 + 1, CARD_H, TFT_BLACK);
-  tft.fillRect(x + w - 1, CARD_Y, CARD_X + CARD_W - (x + w) + 2, CARD_H, TFT_BLACK);
-  if (w < 4) return;
-  tft.fillRoundRect(x, CARD_Y, w, CARD_H, 10, BACK_COL);
-  tft.drawRoundRect(x, CARD_Y, w, CARD_H, 10, COL_GOLD);
-  if (w > 20) tft.drawRoundRect(x + 6, CARD_Y + 6, w - 12, CARD_H - 12, 6, COL_GOLD);
-  if (w == CARD_W) {
-    // Diamond lattice.
-    for (int k = -CARD_H; k < CARD_W; k += 24) {
-      for (int t = 0; t < CARD_H - 24; t += 2) {
-        int px = CARD_X + 12 + k + t, py = CARD_Y + 12 + t;
-        if (px > CARD_X + 12 && px < CARD_X + CARD_W - 12 && py < CARD_Y + CARD_H - 12) tft.drawPixel(px, py, 0x6011);
-        int qx = CARD_X + CARD_W - 12 - k - t;
-        if (qx > CARD_X + 12 && qx < CARD_X + CARD_W - 12 && py < CARD_Y + CARD_H - 12) tft.drawPixel(qx, py, 0x6011);
-      }
-    }
-    tft.fillCircle(120, 150, 54, BACK_COL);
-    tft.drawCircle(120, 150, 54, COL_GOLD);
-    tft.drawCircle(120, 150, 50, COL_GOLD);
-    // Eye of the Oracle.
-    tft.fillEllipse(120, 150, 34, 18, PALE);
-    tft.fillCircle(120, 150, 13, COL_VIOLET);
-    tft.fillCircle(120, 150, 6, TFT_BLACK);
-    tft.fillCircle(116, 146, 2, TFT_WHITE);
-    for (int i = 0; i < 4; i++) {
-      int sx = i % 2 ? 196 : 44, sy = i < 2 ? 40 : 260;
-      tft.fillCircle(sx, sy, 4, COL_GOLD);
-      tft.drawLine(sx - 9, sy, sx + 9, sy, COL_GOLD);
-      tft.drawLine(sx, sy - 9, sx, sy + 9, COL_GOLD);
-    }
-  } else {
-    // Cheap squashed eye while flipping.
-    int ew = w * 34 / CARD_W;
-    if (ew > 1) tft.fillEllipse(120, 150, ew, 18, PALE);
-  }
+// ------------------------------------------------------------ card back ----
+// Drawn once into an 8-bit palette buffer so the flip animation can squeeze it
+// column by column. It is 180-degree symmetric, like a real tarot back, so a
+// reversed card can't be told apart from the back.
+enum {
+  B_OUT, B_CREAM, B_EDGE, B_FIELD, B_LATTICE, B_STARDIM, B_GOLD, B_GOLDDK, B_PLUM, B_PETAL,
+  B_PETAL2, B_IRIS, B_IRIS2, B_MOONDK, B_WHITE, B_STAR, B_COUNT
+};
+static uint16_t backPal[B_COUNT];
+static uint8_t *backBuf = nullptr;
+
+static inline uint16_t c565(uint8_t r, uint8_t g, uint8_t b) {
+  return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
 }
 
-static void cardFrontBlank(int w) {
-  int x = CARD_X + (CARD_W - w) / 2;
-  tft.fillRect(CARD_X, CARD_Y, (CARD_W - w) / 2 + 1, CARD_H, TFT_BLACK);
-  tft.fillRect(x + w - 1, CARD_Y, CARD_X + CARD_W - (x + w) + 2, CARD_H, TFT_BLACK);
-  if (w < 4) return;
-  tft.fillRoundRect(x, CARD_Y, w, CARD_H, 10, FLIP_BG);
-  tft.drawRoundRect(x, CARD_Y, w, CARD_H, 10, COL_GOLD);
-  if (w > 20) tft.drawRoundRect(x + 6, CARD_Y + 6, w - 12, CARD_H - 12, 6, COL_GOLD);
+// Distance (pixels) from the card's rounded outline, negative outside.
+static float edgeDist(float x, float y) {
+  float dx = fminf(x, CARD_W - 1 - x), dy = fminf(y, CARD_H - 1 - y);
+  if (dx < CORNER && dy < CORNER) {
+    float ex = CORNER - dx, ey = CORNER - dy;
+    return CORNER - sqrtf(ex * ex + ey * ey);
+  }
+  return fminf(dx, dy);
+}
+
+static bool sparkle(float u, float v, float sx, float sy, float s) {
+  float du = fabsf(u - sx), dv = fabsf(v - sy);
+  return (du < 0.8f && dv < s) || (dv < 0.8f && du < s) || (du + dv < s * 0.45f);
+}
+
+static uint8_t backPixel(int x, int y) {
+  float fx = x + 0.5f, fy = y + 0.5f;
+  float d = edgeDist(fx - 0.5f, fy - 0.5f);
+  if (d < 0) return B_OUT;
+  if (d < 5) return B_CREAM;           // cream border, like the 1909 card fronts
+  if (d < 6) return B_EDGE;
+  // Work in the top half; the bottom half is the same design rotated 180.
+  float u = fx - CARD_W / 2.0f, v = fy - CARD_H / 2.0f;
+  if (v > 0) { u = -u; v = -v; }
+  // Gold double frame with corner rosettes.
+  if (d >= 10 && d < 11.5f) return B_GOLD;
+  if (d >= 13.5f && d < 14.5f) return B_GOLDDK;
+  float ax = fabsf(u), cxr = CARD_W / 2.0f - 19, cyr = CARD_H / 2.0f - 19;
+  float rq = sqrtf((ax - cxr) * (ax - cxr) + (v + cyr) * (v + cyr));
+  if (rq < 2.5f) return B_GOLD;
+  if (rq >= 5 && rq < 6.2f) return B_GOLD;
+  if (rq < 10 && d >= 11.5f && d < 13.5f) return B_FIELD;
+  if (d < 14.5f) return B_FIELD;
+
+  float r = sqrtf(u * u + v * v), th = atan2f(v, u);
+  // Central mandala.
+  if (r < 76) {
+    // The Oracle's eye.
+    float ex = u / 23.0f;
+    if (fabsf(ex) < 1) {
+      float h = 12.0f * (1 - ex * ex);
+      float ay = fabsf(fy - CARD_H / 2.0f);
+      float ux = fx - CARD_W / 2.0f;
+      if (ay < h - 1.2f) {
+        float ir = sqrtf(ux * ux + (fy - CARD_H / 2.0f) * (fy - CARD_H / 2.0f));
+        float hx = ux + 3, hy = (fy - CARD_H / 2.0f) + 3;
+        if (hx * hx + hy * hy < 3.2f) return B_WHITE;
+        if (ir < 3.6f) return B_OUT;
+        if (ir < 6) return B_IRIS2;
+        if (ir < 9) return B_IRIS;
+        return B_WHITE;
+      }
+      if (ay < h + 0.4f) return B_GOLD;
+    }
+    if (r < 15) return B_PLUM;
+    // Eight-pointed star.
+    float k = fabsf(cosf(4 * th));
+    float sr = 16 + 18 * k * k * k * k * k * k;
+    if (r < sr - 1.3f) return r < 20 ? B_PLUM : B_GOLDDK;
+    if (r < sr) return B_GOLD;
+    if (r < 36) return B_PLUM;
+    if (r < 37.5f) return B_GOLD;
+    // Two rings of twelve petals.
+    float p1 = 37 + 27 * fabsf(cosf(6 * th));
+    float p2 = 37 + 20 * fabsf(cosf(6 * th + M_PI / 2));
+    if (r < p1 - 1.4f) return B_PETAL;
+    if (r < p1) return B_GOLD;
+    if (r < p2 - 1.4f) return B_PETAL2;
+    if (r < p2) return B_GOLDDK;
+    if (r < 66) return B_PLUM;
+    if (r < 67.2f) return B_GOLD;
+    if (r < 71.5f) {
+      // Twelve zodiac beads.
+      float a = fmodf(th + 2 * M_PI + M_PI / 12, M_PI / 6) - M_PI / 12;
+      float bx = 69.2f * a, by = r - 69.2f;
+      if (bx * bx + by * by < 3.2f) return B_GOLD;
+      return B_PLUM;
+    }
+    if (r < 73) return B_GOLD;
+    if (r < 76) return B_FIELD;
+  }
+  // Row of moon phases near each end.
+  static const float PHASE[5] = {60, 110, 180, 250, 300};
+  for (int i = 0; i < 5; i++) {
+    float mx = -64 + 32 * i, my = -118;
+    float du = u - mx, dv = v - my, mr = sqrtf(du * du + dv * dv);
+    if (mr < 9.5f) {
+      if (mr >= 8.3f) return B_GOLDDK;
+      float px = du / 8.3f, pz = sqrtf(fmaxf(0, 1 - px * px - (dv / 8.3f) * (dv / 8.3f)));
+      float e = PHASE[i] * M_PI / 180;
+      return px * sinf(e) - pz * cosf(e) > 0 ? B_CREAM : B_MOONDK;
+    }
+  }
+  if (fabsf(v + 118) < 0.6f && fabsf(u) < 80) return B_GOLDDK;   // line the moons sit on
+  // Sparkles between the moons and the mandala.
+  if (sparkle(u, v, 0, -95, 7)) return B_GOLD;
+  if (sparkle(u, v, -52, -90, 4) || sparkle(u, v, 52, -90, 4)) return B_STAR;
+  if (sparkle(u, v, -64, -50, 3) || sparkle(u, v, 64, -50, 3)) return B_STAR;
+  // Field: fine diamond lattice and a scatter of stars.
+  uint32_t hsh = (uint32_t)(x * 73856093u) ^ (uint32_t)(y * 19349663u);
+  hsh ^= hsh >> 13; hsh *= 0x5bd1e995u; hsh ^= hsh >> 15;
+  if (hsh % 157 == 0) return B_STAR;
+  if (hsh % 41 == 0) return B_STARDIM;
+  int ix = (int)floorf(u + 200), iy = (int)floorf(v + 400);
+  if ((ix + iy) % 12 == 0 || (ix - iy + 1200) % 12 == 0) return B_LATTICE;
+  return B_FIELD;
+}
+
+static void buildBack() {
+  if (backBuf) return;
+  backBuf = (uint8_t *)malloc(CARD_W * CARD_H);
+  if (!backBuf) return;
+  backPal[B_OUT] = TFT_BLACK;
+  backPal[B_CREAM] = c565(236, 226, 196);
+  backPal[B_EDGE] = c565(60, 40, 30);
+  backPal[B_FIELD] = c565(16, 10, 44);
+  backPal[B_LATTICE] = c565(44, 24, 88);
+  backPal[B_STARDIM] = c565(110, 110, 150);
+  backPal[B_GOLD] = c565(236, 184, 64);
+  backPal[B_GOLDDK] = c565(150, 100, 30);
+  backPal[B_PLUM] = c565(44, 12, 64);
+  backPal[B_PETAL] = c565(116, 44, 176);
+  backPal[B_PETAL2] = c565(72, 26, 124);
+  backPal[B_IRIS] = c565(120, 60, 220);
+  backPal[B_IRIS2] = c565(180, 130, 255);
+  backPal[B_MOONDK] = c565(34, 34, 66);
+  backPal[B_WHITE] = c565(250, 248, 240);
+  backPal[B_STAR] = c565(230, 230, 255);
+  for (int y = 0; y < CARD_H; y++)
+    for (int x = 0; x < CARD_W; x++) backBuf[y * CARD_W + x] = backPixel(x, y);
+}
+
+static void freeBack() { free(backBuf); backBuf = nullptr; }
+
+// Card back squeezed to width w (centred), for the flip.
+static void cardBack(int w) {
+  static uint16_t line[CARD_W];
+  tft.fillRect(CARD_X, CARD_Y, CARD_W, CARD_H, TFT_BLACK);
+  if (w < 2) return;
+  buildBack();
+  int x0 = CARD_X + (CARD_W - w) / 2;
+  if (!backBuf) { tft.fillRoundRect(x0, CARD_Y, w, CARD_H, CORNER, 0x3008); return; }
+  tft.startWrite();
+  tft.setAddrWindow(x0, CARD_Y, w, CARD_H);
+  for (int y = 0; y < CARD_H; y++) {
+    const uint8_t *row = backBuf + y * CARD_W;
+    for (int i = 0; i < w; i++) line[i] = backPal[row[i * CARD_W / w]];
+    tft.pushPixels(line, w);
+  }
+  tft.endWrite();
+}
+
+// ----------------------------------------------------------- card fronts ---
+static void maskCorners() {
+  // Round the corners of the scanned card to match the back.
+  for (int y = 0; y < CORNER; y++)
+    for (int x = 0; x < CORNER; x++)
+      if (edgeDist(x, y) < 0) {
+        tft.drawPixel(CARD_X + x, CARD_Y + y, TFT_BLACK);
+        tft.drawPixel(CARD_X + CARD_W - 1 - x, CARD_Y + y, TFT_BLACK);
+        tft.drawPixel(CARD_X + x, CARD_Y + CARD_H - 1 - y, TFT_BLACK);
+        tft.drawPixel(CARD_X + CARD_W - 1 - x, CARD_Y + CARD_H - 1 - y, TFT_BLACK);
+      }
 }
 
 #if __has_include("tarot_art.h")
@@ -324,8 +383,13 @@ static void cardFrontBlank(int w) {
 #include "tarot_art.h"
 #include <TJpg_Decoder.h>
 #define HAVE_TAROT_ART 1
+#ifndef TAROT_ART_COUNT
+#define TAROT_ART_COUNT 22
+#endif
 static int artX, artY, artW, artH;
 static bool artFlip;
+static uint16_t *thumb = nullptr;   // half-size front for the flip animation
+static const int TW = CARD_W / 2, TH = CARD_H / 2;
 
 static bool jpgBlock(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
   if (artFlip) {
@@ -338,7 +402,17 @@ static bool jpgBlock(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp
   return true;
 }
 
+static bool thumbBlock(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
+  for (int j = 0; j < h; j++)
+    for (int i = 0; i < w; i++) {
+      int tx = x + i, ty = y + j;
+      if (tx < TW && ty < TH) thumb[ty * TW + tx] = bmp[j * w + i];
+    }
+  return true;
+}
+
 static bool drawRealCard(int idx, bool reversed) {
+  if (idx >= TAROT_ART_COUNT) return false;
   const TarotArt &a = TAROT_ART[idx];
   artW = a.w; artH = a.h;
   artX = (240 - artW) / 2; artY = (320 - artH) / 2;
@@ -349,72 +423,140 @@ static bool drawRealCard(int idx, bool reversed) {
   tft.setSwapBytes(true);
   TJpgDec.drawJpg(artX, artY, a.jpg, a.len);
   tft.setSwapBytes(false);
+  if (artW == CARD_W && artH == CARD_H) maskCorners();
   return true;
 }
+
+static bool buildThumb(int idx) {
+  if (idx >= TAROT_ART_COUNT || TAROT_ART[idx].w != CARD_W) return false;
+  if (!thumb) thumb = (uint16_t *)malloc(TW * TH * 2);
+  if (!thumb) return false;
+  memset(thumb, 0, TW * TH * 2);
+  TJpgDec.setJpgScale(2);
+  TJpgDec.setCallback(thumbBlock);
+  TJpgDec.drawJpg(0, 0, TAROT_ART[idx].jpg, TAROT_ART[idx].len);
+  TJpgDec.setJpgScale(1);
+  return true;
+}
+
+static void freeThumb() { free(thumb); thumb = nullptr; }
 #endif
+
+static void cardFrontBlank(int w) {
+  tft.fillRect(CARD_X, CARD_Y, CARD_W, CARD_H, TFT_BLACK);
+  if (w < 2) return;
+  int x = CARD_X + (CARD_W - w) / 2;
+  tft.fillRoundRect(x, CARD_Y, w, CARD_H, CORNER, backPal[B_CREAM] ? backPal[B_CREAM] : PALE);
+  if (w > 14) tft.fillRect(x + 6, CARD_Y + 6, w - 12, CARD_H - 12, FRONT_BG);
+}
+
+// Front squeezed to width w, from the half-size thumbnail when we have one.
+static void cardFrontSqueezed(int idx, bool reversed, int w) {
+#ifdef HAVE_TAROT_ART
+  if (thumb && w >= 2) {
+    static uint16_t line[CARD_W];
+    tft.fillRect(CARD_X, CARD_Y, CARD_W, CARD_H, TFT_BLACK);
+    int x0 = CARD_X + (CARD_W - w) / 2;
+    tft.startWrite();
+    tft.setAddrWindow(x0, CARD_Y, w, CARD_H);
+    tft.setSwapBytes(true);
+    for (int y = 0; y < CARD_H; y++) {
+      int ty = reversed ? TH - 1 - y / 2 : y / 2;
+      for (int i = 0; i < w; i++) {
+        int tx = i * TW / w;
+        if (reversed) tx = TW - 1 - tx;
+        line[i] = thumb[ty * TW + tx];
+      }
+      tft.pushPixels(line, w);
+    }
+    tft.setSwapBytes(false);
+    tft.endWrite();
+    return;
+  }
+#endif
+  (void)idx; (void)reversed;
+  cardFrontBlank(w);
+}
 
 static void cardFront(int idx, bool reversed) {
 #ifdef HAVE_TAROT_ART
   if (drawRealCard(idx, reversed)) return;
 #endif
+  tft.fillScreen(TFT_BLACK);
   cardFrontBlank(CARD_W);
-  const Card &c = CARDS[idx];
-  text8c(c.numeral, 120, 16, COL_GOLD, 3, FRONT_BG);
-  tft.drawFastHLine(30, 44, 180, COL_DIMVIO);
-  flipArt = reversed;
-  drawArt(idx);
-  flipArt = false;
-  tft.drawFastHLine(30, 246, 180, COL_DIMVIO);
+  const Card &c = DECK[idx];
+  text8c(cardNumeral(idx), 120, 16, COL_GOLD, idx < 22 ? 3 : 2, FRONT_BG);
+  tft.drawFastHLine(40, 44, 160, COL_DIMVIO);
+  if (idx < 22) {
+    flipArt = reversed;
+    drawArt(idx);
+    flipArt = false;
+  } else {
+    text8c(SUIT_NAMES[cardSuit(idx)], 120, 140, PALE, 2, FRONT_BG);
+  }
+  tft.drawFastHLine(40, 246, 160, COL_DIMVIO);
   String name = c.name;
-  int size = name.length() * 12 <= 210 ? 2 : 1;
+  int size = name.length() * 12 <= 170 ? 2 : 1;
   text8c(name, 120, 256, COL_GOLD, size, FRONT_BG);
   text8c(reversed ? "- reversed -" : c.keywords, 120, 280, reversed ? 0xF8A0 : PALE, 1, FRONT_BG);
   if (reversed) text8c(c.keywords, 120, 292, PALE, 1, FRONT_BG);
 }
 
 static void flip(int idx, bool reversed) {
-  const int steps = 10;
+#ifdef HAVE_TAROT_ART
+  buildThumb(idx);
+#endif
+  const int steps = 9;
   for (int s = 1; s <= steps; s++) {
     int w = (int)(CARD_W * cosf(s * (M_PI / 2) / steps));
     cardBack(max(w, 0));
     ledColor(40, 30, 0);
-    delay(12);
   }
-  for (int s = steps - 1; s >= 0; s--) {
+  for (int s = steps - 1; s >= 1; s--) {
     int w = (int)(CARD_W * cosf(s * (M_PI / 2) / steps));
-    cardFrontBlank(max(w, 2));
-    delay(12);
+    cardFrontSqueezed(idx, reversed, max(w, 2));
   }
   cardFront(idx, reversed);
+#ifdef HAVE_TAROT_ART
+  freeThumb();
+#endif
   ledColor(120, 80, 0);
 }
 
-void tarotDraw(const Chart &natal, const Chart &now) {
-  uint32_t seed = dailySeed() * 2654435761u ^ 0x5EED7A20u;
-  seed ^= seed >> 16;
-  int idx = seed % 22;
-  bool reversed = ((seed >> 8) % 10) < 3;
-
+static void showBack() {
   setPortrait();
   tft.fillScreen(TFT_BLACK);
   cardBack(CARD_W);
+}
+
+// -------------------------------------------------------------- daily draw -
+static void dailyCard(const Chart &natal, const Chart &now) {
+  uint32_t seed = dailySeed() * 2654435761u ^ 0x5EED7A20u;
+  seed ^= seed >> 16;
+  int idx = seed % DECK_SIZE;
+  bool reversed = ((seed >> 8) % 10) < 3;
+
+  showBack();
   flushTouch();
   uint32_t t0 = millis();
   int x, y;
+  const uint16_t field = c565(16, 10, 44);
   while (!pollTap(x, y)) {
     // Blinking hint on the card, pulsing LED.
     bool on = ((millis() - t0) / 500) % 2 == 0;
-    text8c("tap to flip", 120, 290, on ? COL_GOLD : BACK_COL, 1, BACK_COL);
+    tft.fillRect(80, 290, 80, 10, field);
+    if (on) text8c("tap to flip", 120, 291, COL_GOLD, 1, field);
     float b = 0.5f + 0.5f * sinf(millis() / 300.0f);
     ledColor(40 * b, 0, 80 * b);
     delay(10);
   }
   flip(idx, reversed);
+  freeBack();
   flushTouch();
   waitTap(x, y);
 
   // The Oracle explains.
-  const Card &c = CARDS[idx];
+  const Card &c = DECK[idx];
   oracleScreen();
   setMood(MOOD_MYSTIC);
   String s = String("Today you drew ^") + c.name + "^" + (reversed ? ", reversed." : ".") + " ";
@@ -434,3 +576,108 @@ void tarotDraw(const Chart &natal, const Chart &now) {
   speak(s);
   setMood(MOOD_NORMAL);
 }
+
+// ----------------------------------------------------------------- catalog -
+static String cardDescription(int idx) {
+  const Card &c = DECK[idx];
+  int suit = cardSuit(idx);
+  String s = String("^") + c.name + "^. ";
+  if (suit == 0) s += String("Major Arcana, card ") + cardNumeral(idx) + ". ";
+  else {
+    static const char *const SUIT_TEXT[5] = {"", "Wands are fire: passion, ambition and action.",
+                                             "Cups are water: love, feelings and intuition.",
+                                             "Swords are air: thought, truth and conflict.",
+                                             "Pentacles are earth: work, money and the body."};
+    s += SUIT_TEXT[suit];
+    s += " ";
+  }
+  s += String("|") + c.scene + "|^Upright:^ " + c.upright + "|^Reversed:^ " + c.reversed;
+  return s;
+}
+
+static void viewCard(int idx, int first, int count) {
+  while (true) {
+    setPortrait();
+    cardFront(idx, false);
+    flushTouch();
+    int x, y;
+    waitTap(x, y);
+    oracleScreen();
+    setMood(MOOD_MYSTIC);
+    speak(cardDescription(idx));
+    setMood(MOOD_NORMAL);
+    static const char *const OPTS[4] = {"PREV", "SEE CARD", "NEXT", "LIST"};
+    int c = ask(String(DECK[idx].name) + ": " + DECK[idx].keywords, OPTS, 4);
+    if (c == 0) idx = first + (idx - first + count - 1) % count;
+    else if (c == 2) idx = first + (idx - first + 1) % count;
+    else if (c == 3) return;
+  }
+}
+
+static void cardGrid(int suit) {
+  int first = suit == 0 ? 0 : 22 + (suit - 1) * 14;
+  int count = suit == 0 ? 22 : 14;
+  const int perPage = 14, y0 = 26, rh = 26;
+  int page = 0, pages = (count + perPage - 1) / perPage;
+  while (true) {
+    setLandscape();
+    tft.fillScreen(TFT_BLACK);
+    String title = SUIT_NAMES[suit];
+    if (pages > 1) title += String(" ") + (page + 1) + "/" + pages;
+    text8c(title, 160, 5, COL_GOLD, 2);
+    int n = min(perPage, count - page * perPage);
+    static const char *const RANKS[14] = {"Ace", "Two", "Three", "Four", "Five", "Six", "Seven",
+                                          "Eight", "Nine", "Ten", "Page", "Knight", "Queen", "King"};
+    for (int k = 0; k < n; k++) {
+      int idx = first + page * perPage + k;
+      int bx = 6 + (k / 7) * 156, by = y0 + (k % 7) * rh;
+      tft.drawRect(bx, by, 152, rh - 3, COL_VIOLET);
+      tft.drawRect(bx + 1, by + 1, 150, rh - 5, COL_VIOLET);
+      if (suit == 0) {
+        text8(cardNumeral(idx), bx + 6, by + 8, COL_GOLD, 1);
+        text8(DECK[idx].name, bx + 38, by + 8, COL_TEXT, 1);
+      } else {
+        text8c(RANKS[k], bx + 76, by + 4, COL_TEXT, 2);
+      }
+    }
+    if (pages > 1) {
+      button8(6, 210, 100, 28, "< PREV", false, COL_DIMVIO);
+      button8(214, 210, 100, 28, "NEXT >", false, COL_DIMVIO);
+    }
+    button8(110, 210, 100, 28, "BACK", false, COL_GOLD);
+    flushTouch();
+    int x, y;
+    while (true) {
+      if (!pollTap(x, y)) { delay(5); continue; }
+      if (y >= 208) {
+        if (x >= 110 && x < 210) return;
+        if (pages > 1) { page = (page + (x < 110 ? pages - 1 : 1)) % pages; break; }
+        continue;
+      }
+      int row = (y - y0) / rh, col = x < 160 ? 0 : 1;
+      int k = col * 7 + row;
+      if (y < y0 || row > 6 || k >= n) continue;
+      viewCard(first + page * perPage + k, first, count);
+      break;
+    }
+  }
+}
+
+static void catalog() {
+  static const char *const SUITS[6] = {"MAJOR ARCANA", "WANDS", "CUPS", "SWORDS", "PENTACLES", "BACK"};
+  while (true) {
+    int s = menuList("THE DECK", SUITS, 6);
+    if (s == 5) return;
+    cardGrid(s);
+  }
+}
+
+void tarotMenu(const Chart &natal, const Chart &now) {
+  static const char *const OPTS[3] = {"DAILY CARD", "THE DECK", "BACK"};
+  oracleScreen();
+  int c = ask("Draw today's card, or browse the whole deck?", OPTS, 3);
+  if (c == 0) dailyCard(natal, now);
+  else if (c == 1) catalog();
+}
+
+void tarotDraw(const Chart &natal, const Chart &now) { dailyCard(natal, now); }

@@ -340,7 +340,7 @@ void loop() {
   } else if (c == 2) {
     if (!ensureClock()) return;
     transitChart(now);
-    tarotDraw(natal, now);
+    tarotMenu(natal, now);
   } else if (c == 3) {
     if (!ensureClock()) return;
     float lat, lon;

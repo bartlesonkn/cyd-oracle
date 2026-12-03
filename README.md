@@ -13,7 +13,7 @@ A pixel-art fortune teller (glowing eyes and a mouth on black) talks to you in 8
   Midheaven, element/modality balance, strongest aspects). **TODAY** overlays today's sky (transits).
 * **TODAY**: daily personalised reading from today's transits to your natal chart, the Moon's sign of the day,
   Love / Work / Energy stars, lucky number and colour.
-* **TAROT**: daily card from the 22 Major Arcana (upright or reversed, the same card all day).
+* **TAROT**: daily card from the full 78-card 1909 Rider-Waite-Smith deck (upright or reversed, the same card all day), plus THE DECK: browse every card with its picture, scene, and upright and reversed meanings.
   A full-screen card back; tap to flip it, tap again and the Oracle explains it, tied to today's Moon and your Sun sign.
 * **SETUP**: edit birth data, pick a WiFi network and type its password (time comes from NTP),
   set the date by hand, recalibrate touch.
@@ -96,7 +96,8 @@ The RGB LED on the back glows purple and pulses while the Oracle talks.
 | `src/astro.cpp` | Ephemeris: planets, Ascendant, Midheaven, retrograde |
 | `src/texts.cpp` | Chart breakdown and daily reading text |
 | `src/chartview.cpp` | Chart wheel drawing and taps |
-| `src/tarot.cpp` | Card back, flip animation, 22 hand-drawn card faces, meanings |
+| `src/tarot.cpp` | Card back (drawn to the same size as the card scans), flip animation, daily draw, deck catalog |
+| `src/deck.cpp` | All 78 cards: names, keywords, scene descriptions, upright and reversed meanings |
 | `src/hw.cpp` / `src/store.cpp` | Display, touch, LED / saved profile, clock, NTP |
 | `src/glyphs.h` | Zodiac and planet glyph bitmaps (made by `tools/make_glyphs.py`) |
 | `sim/` | PC simulator: compiles the firmware with g++ against mock libraries and saves screenshots |
