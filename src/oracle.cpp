@@ -10,7 +10,7 @@
 static const int FW = 160, FH = 70, FACE_Y = 0;
 static uint8_t fb[FW * FH];
 
-enum { P_BLACK, P_GLOW1, P_GLOW2, P_WHITE, P_IRIS, P_IRIS2, P_SHINE, P_MOUTH, P_COUNT };
+enum { P_BLACK, P_GLOW1, P_GLOW2, P_WHITE, P_IRIS, P_IRIS2, P_SHINE, P_MOUTH, P_TONGUE, P_COUNT };
 static uint16_t pal[P_COUNT];
 
 static Mood mood = MOOD_NORMAL;
@@ -39,20 +39,6 @@ static void fbEllipse(float cx, float cy, float rx, float ry, uint8_t c) {
   }
 }
 
-// Like fbEllipse, but only paints pixels inside the eye ellipse (clip).
-static void fbEllipseClip(float cx, float cy, float r, uint8_t c,
-                          float ex, float ey, float erx, float ery) {
-  int x0 = max(0, (int)floorf(cx - r)), x1 = min(FW - 1, (int)ceilf(cx + r));
-  int y0 = max(0, (int)floorf(cy - r)), y1 = min(FH - 1, (int)ceilf(cy + r));
-  for (int y = y0; y <= y1; y++) {
-    for (int x = x0; x <= x1; x++) {
-      float dx = (x + 0.5f - cx) / r, dy = (y + 0.5f - cy) / r;
-      float qx = (x + 0.5f - ex) / erx, qy = (y + 0.5f - ey) / ery;
-      if (dx * dx + dy * dy <= 1.0f && qx * qx + qy * qy <= 1.0f) fb[y * FW + x] = c;
-    }
-  }
-}
-
 static void fbRect(int x, int y, int w, int h, uint8_t c) {
   for (int yy = max(0, y); yy < min(FH, y + h); yy++)
     for (int xx = max(0, x); xx < min(FW, x + w); xx++) fb[yy * FW + xx] = c;
@@ -66,9 +52,15 @@ uint16_t uiAccent = 0x881F, uiDim = 0x4010, uiHighlight = 0xFEA0, uiText = 0xFFF
 bool keepCase = false;
 
 struct RGB { uint8_t r, g, b; };
-static const RGB IRIS_A[IRIS_COUNT] = {{120, 40, 220}, {230, 150, 0}, {0, 160, 80}, {40, 140, 230}, {200, 20, 40}, {130, 130, 150}};
-static const RGB IRIS_B[IRIS_COUNT] = {{180, 110, 255}, {255, 215, 80}, {90, 230, 140}, {140, 210, 255}, {255, 100, 110}, {210, 210, 225}};
-static const RGB GLOWS[GLOW_COUNT] = {{170, 30, 255}, {40, 120, 255}, {40, 230, 90}, {255, 40, 50}, {255, 180, 20}, {220, 220, 255}};
+static const RGB IRIS_A[IRIS_COUNT] = {
+  {120, 40, 220}, {230, 150, 0}, {0, 160, 80}, {40, 140, 230}, {200, 20, 40}, {130, 130, 150},
+  {230, 60, 150}, {0, 170, 170}, {120, 200, 0}, {240, 100, 0}, {90, 60, 30}, {30, 30, 40}};
+static const RGB IRIS_B[IRIS_COUNT] = {
+  {180, 110, 255}, {255, 215, 80}, {90, 230, 140}, {140, 210, 255}, {255, 100, 110}, {210, 210, 225},
+  {255, 150, 210}, {90, 240, 230}, {200, 255, 90}, {255, 180, 80}, {170, 120, 70}, {90, 90, 110}};
+static const RGB GLOWS[GLOW_COUNT] = {
+  {170, 30, 255}, {40, 120, 255}, {40, 230, 90}, {255, 40, 50}, {255, 180, 20}, {220, 220, 255},
+  {255, 60, 170}, {0, 220, 255}, {255, 110, 0}, {0, 200, 150}, {170, 255, 0}, {0, 0, 0}};  // last = rainbow
 struct Theme { uint16_t accent, dim, highlight, text; };
 static const Theme THEMES[THEME_COUNT] = {
   {0x881F, 0x4010, 0xFEA0, 0xFFFF},   // midnight violet
@@ -77,6 +69,10 @@ static const Theme THEMES[THEME_COUNT] = {
   {0xC000, 0x5000, 0xFD20, 0xFFFF},   // crimson
   {0x3D9F, 0x1088, 0x9FFF, 0xFFFF},   // ice
   {0x07E0, 0x0200, 0xAFE5, 0x07E0},   // green terminal
+  {0xF8B2, 0x5808, 0xFFDF, 0xFFFF},   // rose
+  {0xFC00, 0x6180, 0xFFE0, 0xFFFF},   // sunset
+  {0x07FF, 0x0228, 0xFFFF, 0xFFFF},   // cyan
+  {0xC618, 0x4208, 0xFFFF, 0xFFFF},   // mono
 };
 
 void applyTheme() {
@@ -112,30 +108,55 @@ void saveStyle() {
 // ---------------------------------------------------------------------------
 // Eyes and mouth
 // ---------------------------------------------------------------------------
-static bool inEye(float x, float y, float cx, float cy, float rx, float ry) {
-  if (style.eyes == EYES_PIXEL) return fabsf(x - cx) <= rx && fabsf(y - cy) <= ry;
-  float qx = (x - cx) / rx, qy = (y - cy) / ry;
-  return qx * qx + qy * qy <= 1.0f;
+// Is (u, v) inside the unit eye shape? u, v are offsets divided by the radii.
+static bool shapeTest(float u, float v) {
+  switch (style.eyes) {
+    case EYES_PIXEL: return fabsf(u) <= 1 && fabsf(v) <= 1;
+    case EYES_DIAMOND: return fabsf(u) + fabsf(v) <= 1;
+    case EYES_HEART: {
+      float X = u * 1.25f, Y = -v * 1.25f + 0.3f;
+      float a = X * X + Y * Y - 1;
+      return a * a * a - X * X * Y * Y * Y <= 0;
+    }
+    case EYES_STAR: {
+      float r = sqrtf(u * u + v * v);
+      float th = atan2f(v, u) + M_PI / 2;
+      float k = (cosf(5 * th) + 1) / 2;
+      return r <= 0.45f + 0.55f * k * k;
+    }
+    default: return u * u + v * v <= 1;
+  }
 }
 
-// Paint a disc (or square in pixel style), clipped to the eye shape.
+static bool glowEyes() {
+  return style.eyes == EYES_ORB || style.eyes == EYES_HEART || style.eyes == EYES_STAR ||
+         style.eyes == EYES_DIAMOND;
+}
+
+static bool inEye(float x, float y, float cx, float cy, float rx, float ry) {
+  return shapeTest((x - cx) / rx, (y - cy) / ry);
+}
+
 static void eyeDisc(float px, float py, float r, uint8_t c, float cx, float cy, float rx, float ry,
-                    float sx = 1.0f) {
+                    float sx = 1.0f, float sy = 1.0f) {
   int x0 = max(0, (int)floorf(px - r * sx)), x1 = min(FW - 1, (int)ceilf(px + r * sx));
-  int y0 = max(0, (int)floorf(py - r)), y1 = min(FH - 1, (int)ceilf(py + r));
+  int y0 = max(0, (int)floorf(py - r * sy)), y1 = min(FH - 1, (int)ceilf(py + r * sy));
   for (int y = y0; y <= y1; y++)
     for (int x = x0; x <= x1; x++) {
       float fx = x + 0.5f, fy = y + 0.5f;
       bool in;
       if (style.eyes == EYES_PIXEL) in = fabsf(fx - px) <= r && fabsf(fy - py) <= r;
-      else { float dx = (fx - px) / (r * sx), dy = (fy - py) / r; in = dx * dx + dy * dy <= 1.0f; }
+      else { float dx = (fx - px) / (r * sx), dy = (fy - py) / (r * sy); in = dx * dx + dy * dy <= 1.0f; }
       if (in && inEye(fx, fy, cx, cy, rx, ry)) fb[y * FW + x] = c;
     }
 }
 
 static void eyeShape(float cx, float cy, float rx, float ry, uint8_t c) {
-  if (style.eyes == EYES_PIXEL) fbRect((int)(cx - rx), (int)(cy - ry), (int)(2 * rx), (int)(2 * ry), c);
-  else fbEllipse(cx, cy, rx, ry, c);
+  int x0 = max(0, (int)floorf(cx - rx)), x1 = min(FW - 1, (int)ceilf(cx + rx));
+  int y0 = max(0, (int)floorf(cy - ry)), y1 = min(FH - 1, (int)ceilf(cy + ry));
+  for (int y = y0; y <= y1; y++)
+    for (int x = x0; x <= x1; x++)
+      if (shapeTest((x + 0.5f - cx) / rx, (y + 0.5f - cy) / ry)) fb[y * FW + x] = c;
 }
 
 static float lidAmount() {
@@ -156,21 +177,44 @@ static void drawEye(float cx, float cy, float open, bool left) {
   if (style.eyes == EYES_ALMOND) { rx = 19; ry = 9.5f; }
   if (style.eyes == EYES_ORB) { rx = 12.5f; ry = 12.5f; }
   if (style.eyes == EYES_PIXEL) { rx = 15; ry = 11; }
+  if (style.eyes == EYES_ANIME) { rx = 15; ry = 17; }
+  if (style.eyes == EYES_HEART || style.eyes == EYES_STAR) { rx = 15; ry = 15; }
+  if (style.eyes == EYES_DIAMOND) { rx = 14; ry = 16; }
   const float glowPad = 3;
+  if (style.eyes == EYES_ARC) {
+    // Contented closed eyes: two glowing upturned arcs.
+    float h = 6 + 3 * (1 - fminf(open, 1.0f));
+    for (int x = -16; x <= 16; x++) {
+      float t = x / 16.0f;
+      int y = (int)(cy + 4 - h * (1 - t * t));
+      fbRect((int)cx + x, y - 2, 1, 6, P_GLOW1);
+      fbRect((int)cx + x, y - 1, 1, 3, P_GLOW2);
+      fbRect((int)cx + x, y, 1, 2, P_IRIS2);
+    }
+    return;
+  }
   if (open < 0.12f) {
     fbEllipse(cx, cy + 1, rx + glowPad, 3.5f, P_GLOW1);
-    fbRect((int)(cx - rx), (int)cy, (int)(2 * rx), 2, style.eyes == EYES_ORB ? P_IRIS2 : P_WHITE);
+    fbRect((int)(cx - rx), (int)cy, (int)(2 * rx), 2, glowEyes() ? P_IRIS2 : P_WHITE);
     return;
   }
   float ery = ry * open;
   eyeShape(cx, cy, rx + glowPad + 1, ery + glowPad + 1, P_GLOW1);
   eyeShape(cx, cy, rx + glowPad - 1, ery + glowPad - 1, P_GLOW2);
   float ix = cx + lookX * (rx * 0.4f), iy = cy + 1.5f + lookY * 4;
-  if (style.eyes == EYES_ORB) {
-    // A glowing orb that brightens towards the gaze point.
+  if (glowEyes()) {
+    // A glowing shape that brightens towards the gaze point.
     eyeShape(cx, cy, rx, ery, P_IRIS);
     eyeDisc(ix, iy, 8, P_IRIS2, cx, cy, rx, ery);
-    eyeDisc(ix - 2, iy - 2, 3, P_SHINE, cx, cy, rx, ery);
+    eyeDisc(ix - 3, iy - 3, 2.5f, P_SHINE, cx, cy, rx, ery);
+  } else if (style.eyes == EYES_ANIME) {
+    // Big sparkly eyes: tall iris, two highlights.
+    eyeShape(cx, cy, rx, ery, P_WHITE);
+    eyeDisc(ix, iy, 10, P_IRIS, cx, cy, rx, ery, 0.85f, 1.15f);
+    eyeDisc(ix, iy + 2, 7, P_IRIS2, cx, cy, rx, ery, 0.85f, 1.1f);
+    eyeDisc(ix, iy, 4, P_BLACK, cx, cy, rx, ery, 0.85f, 1.2f);
+    eyeDisc(ix - 4, iy - 5, 2.6f, P_SHINE, cx, cy, rx, ery);
+    eyeDisc(ix + 3, iy + 4, 1.4f, P_SHINE, cx, cy, rx, ery);
   } else {
     eyeShape(cx, cy, rx, ery, P_WHITE);
     float ir = style.eyes == EYES_ALMOND ? 7 : 8;
@@ -184,6 +228,8 @@ static void drawEye(float cx, float cy, float open, bool left) {
   // Upper lid. Serene: level with a soft outer droop. Stern: lower at the
   // inner corner. Mysterious: heavy.
   float lid = lidAmount();
+  bool shaped = style.eyes == EYES_HEART || style.eyes == EYES_STAR || style.eyes == EYES_DIAMOND;
+  if (shaped) lid = mood == MOOD_MYSTIC ? 0.3f : 0;
   if (lid > 0) {
     int top = (int)(cy - ery - glowPad - 2);
     int lidY = (int)(cy - ery + 2 * ery * lid);
@@ -197,7 +243,7 @@ static void drawEye(float cx, float cy, float open, bool left) {
     }
   }
   // Cheerful (or happy mood): lower lid pushes up into a smiling eye.
-  if (style.expression == EXPR_CHEERFUL || mood == MOOD_HAPPY) {
+  if (!shaped && (style.expression == EXPR_CHEERFUL || mood == MOOD_HAPPY)) {
     for (int x = -(int)(rx + glowPad); x <= (int)(rx + glowPad); x++) {
       float t = x / (rx + glowPad);
       int y = (int)(cy + ery * 0.62f + ery * 0.45f * t * t);
@@ -228,6 +274,38 @@ static void drawMouth(float cx, float cy) {
     fbEllipse(cx, cy, 4, 4, P_MOUTH);
     return;
   }
+  if (style.mouth == MOUTH_O) {
+    fbEllipse(cx, cy - 1, 6, 5, P_GLOW1);
+    fbEllipse(cx, cy - 1, 4.5f, 4, P_WHITE);
+    fbEllipse(cx, cy - 1, 2.8f, 2.5f, P_MOUTH);
+    return;
+  }
+  if (style.mouth == MOUTH_TEETH) {
+    fbRect((int)cx - 13, (int)cy - 6, 26, 10, P_GLOW1);
+    fbRect((int)cx - 11, (int)cy - 4, 22, 6, P_WHITE);
+    for (int x = -7; x <= 7; x += 7) fbRect((int)cx + x, (int)cy - 4, 1, 6, P_MOUTH);
+    fbRect((int)cx - 11, (int)cy - 1, 22, 1, P_MOUTH);
+    return;
+  }
+  if (style.mouth == MOUTH_CAT) {
+    // ":3" / "w" mouth: two little bumps.
+    for (int x = -10; x <= 10; x++) {
+      float t = fabsf((float)x) / 5.0f;          // 0..2
+      int y = (int)(cy - 4 + 3.5f * (1 - (t - 1) * (t - 1)));
+      fbRect((int)cx + x, y - 1, 1, 4, P_GLOW1);
+      fbRect((int)cx + x, y, 1, 2, P_WHITE);
+    }
+    return;
+  }
+  if (style.mouth == MOUTH_SMIRK) {
+    for (int x = -11; x <= 11; x++) {
+      float t = (x + 11) / 22.0f;                // 0 left .. 1 right
+      int y = (int)(cy - 2 - (t > 0.55f ? (t - 0.55f) * 9 : 0) + 0.5f);
+      fbRect((int)cx + x, y - 1, 1, 4, P_GLOW1);
+      fbRect((int)cx + x, y, 1, 2, P_WHITE);
+    }
+    return;
+  }
   float w = 11, depth = 2.0f;
   switch (style.expression) {
     case EXPR_CHEERFUL:   w = 13; depth = 4.0f; break;
@@ -253,6 +331,17 @@ static void drawMouth(float cx, float cy) {
       fbRect((int)cx + x, y, 1, 2, P_WHITE);
     }
   }
+  if (style.mouth == MOUTH_FANGS) {
+    for (int sgn = -1; sgn <= 1; sgn += 2) {
+      int fx = (int)(cx + sgn * w * 0.45f);
+      int fy = (int)(cy - 3 + depth * (1.0f - 0.2f) + 2);
+      for (int k = 0; k < 4; k++) fbRect(fx - (3 - k) / 2, fy + k, 3 - k > 0 ? 3 - k : 1, 1, P_WHITE);
+    }
+  }
+  if (style.mouth == MOUTH_TONGUE) {
+    fbEllipse(cx + 3, cy + depth + 1, 4.5f, 4, P_TONGUE);
+    fbRect((int)cx + 3, (int)(cy + depth - 1), 1, 4, P_MOUTH);
+  }
 }
 
 static void pushFace() {
@@ -273,7 +362,16 @@ static void pushFace() {
 
 static void updatePalette(uint32_t now) {
   float breath = 0.5f + 0.5f * sinf(now / 700.0f);
-  const RGB &g = GLOWS[style.glow % GLOW_COUNT];
+  RGB g = GLOWS[style.glow % GLOW_COUNT];
+  if (style.glow == GLOW_COUNT - 1) {
+    // Rainbow: hue drifts slowly through the spectrum.
+    float h = fmodf(now / 40.0f, 360.0f) / 60.0f;
+    float x = 1 - fabsf(fmodf(h, 2) - 1);
+    float r = 0, gg = 0, b = 0;
+    if (h < 1) { r = 1; gg = x; } else if (h < 2) { r = x; gg = 1; } else if (h < 3) { gg = 1; b = x; }
+    else if (h < 4) { gg = x; b = 1; } else if (h < 5) { r = x; b = 1; } else { r = 1; b = x; }
+    g = {(uint8_t)(255 * r), (uint8_t)(255 * gg), (uint8_t)(255 * b)};
+  }
   float k1 = 0.25f + 0.2f * breath, k2 = 0.65f + 0.3f * breath;
   pal[P_BLACK] = 0x0000;
   pal[P_GLOW1] = rgb(g.r * k1, g.g * k1, g.b * k1);
@@ -284,6 +382,7 @@ static void updatePalette(uint32_t now) {
   pal[P_IRIS2] = rgb(b.r, b.g, b.b);
   pal[P_SHINE] = rgb(255, 255, 255);
   pal[P_MOUTH] = rgb(g.r / 5, g.g / 8, g.b / 6);
+  pal[P_TONGUE] = rgb(240, 90, 130);
   float l = talking ? 0.25f + 0.55f * mouthOpen : 0.04f + 0.12f * breath;
   ledColor(g.r * l, g.g * l, g.b * l);
 }
@@ -704,11 +803,16 @@ static const char *const CAT_NAMES[] = {"Expression", "Eyes", "Mouth", "Eye colo
                                         "Glow", "UI theme", "Text", "Text speed"};
 static const int CAT_COUNT = 8;
 static const char *const EXPR_NAMES[EXPR_COUNT] = {"Serene", "Cheerful", "Mysterious", "Stern"};
-static const char *const EYE_NAMES[EYES_COUNT] = {"Round", "Almond", "Cat", "Glowing orbs", "Pixel"};
-static const char *const MOUTH_NAMES[MOUTH_COUNT] = {"Smile", "Straight", "Grin", "No mouth"};
-static const char *const IRIS_NAMES[IRIS_COUNT] = {"Violet", "Gold", "Emerald", "Ice blue", "Crimson", "Silver"};
-static const char *const GLOW_NAMES[GLOW_COUNT] = {"Purple", "Blue", "Green", "Red", "Gold", "White"};
-static const char *const THEME_NAMES[THEME_COUNT] = {"Midnight", "Black+gold", "Emerald", "Crimson", "Ice", "Terminal"};
+static const char *const EYE_NAMES[EYES_COUNT] = {"Round", "Almond", "Cat", "Glowing orbs", "Pixel",
+                                                  "Anime", "Hearts", "Stars", "Diamonds", "Happy arcs"};
+static const char *const MOUTH_NAMES[MOUTH_COUNT] = {"Smile", "Straight", "Grin", "No mouth", "Smirk",
+                                                      "Cat :3", "Fangs", "Tongue", "Little o", "Teeth"};
+static const char *const IRIS_NAMES[IRIS_COUNT] = {"Violet", "Gold", "Emerald", "Ice blue", "Crimson", "Silver",
+                                                    "Pink", "Teal", "Lime", "Orange", "Brown", "Shadow"};
+static const char *const GLOW_NAMES[GLOW_COUNT] = {"Purple", "Blue", "Green", "Red", "Gold", "White",
+                                                    "Pink", "Cyan", "Orange", "Teal", "Lime", "Rainbow"};
+static const char *const THEME_NAMES[THEME_COUNT] = {"Midnight", "Black+gold", "Emerald", "Crimson", "Ice",
+                                                      "Terminal", "Rose", "Sunset", "Cyan", "Mono"};
 static const char *const CAPS_NAMES[2] = {"Mixed case", "ALL CAPS"};
 static const char *const SPEED_NAMES[SPEED_COUNT] = {"Slow", "Normal", "Fast"};
 

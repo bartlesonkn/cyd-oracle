@@ -12,6 +12,7 @@
 #include <algorithm>
 
 #define PROGMEM
+#define pgm_read_byte(p) (*(const uint8_t *)(p))
 #define HIGH 1
 #define LOW 0
 #define OUTPUT 1

@@ -3,7 +3,12 @@
 #include "oracle.h"
 #include "store.h"
 #include <math.h>
+#if __has_include("moon_photo.h")
+#include "moon_photo.h"
+#define HAVE_MOON_PHOTO 1
+#endif
 
+#ifndef HAVE_MOON_PHOTO
 struct Mare { float x, y, r, dark; };
 // Rough positions of the major maria and two bright craters (x right, y down,
 // unit radius, as seen from the northern hemisphere).
@@ -33,6 +38,7 @@ static float albedo(float x, float y) {
   a += ((h >> 13) % 7 - 3) * 0.012f;
   return constrain(a, 0.15f, 1.0f);
 }
+#endif
 
 static uint16_t moonPixel(float x, float y, double elong) {
   float r2 = x * x + y * y;
@@ -42,6 +48,23 @@ static uint16_t moonPixel(float x, float y, double elong) {
   float e = elong * M_PI / 180.0f;
   float sx = sinf(e), sz = -cosf(e);
   float lit = x * sx + z * sz;
+#ifdef HAVE_MOON_PHOTO
+  // Real NASA LRO photo of the nearside (taken at full Moon, so already lit
+  // face-on); we only darken it past the terminator for today's phase.
+  int px = (int)((x + 1) * 0.5f * (MOON_PHOTO_SIZE - 1) + 0.5f);
+  int py = (int)((y + 1) * 0.5f * (MOON_PHOTO_SIZE - 1) + 0.5f);
+  float a = pgm_read_byte(&MOON_PHOTO[py * MOON_PHOTO_SIZE + px]) / 255.0f;
+  if (lit <= 0) {
+    uint8_t v = (uint8_t)(10 + 26 * a);
+    return ((v >> 3) << 11) | ((v >> 2) << 5) | ((v + 12) >> 3);
+  }
+  float shade = fminf(1.0f, lit * 4.0f);
+  shade = shade * shade * (3 - 2 * shade);
+  float f = 0.14f + 0.86f * shade;
+  uint8_t v = (uint8_t)fminf(255, 255 * a * f * 1.08f);
+  uint8_t r = v, g = (uint8_t)(v * 0.98f), b = (uint8_t)fminf(255, v * 0.92f + 8);
+  return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+#else
   float a = albedo(x, y);
   if (lit <= 0) {
     // Earthshine on the dark side.
@@ -52,6 +75,7 @@ static uint16_t moonPixel(float x, float y, double elong) {
   uint8_t v = (uint8_t)(255 * a * shade);
   uint8_t r = v, g = v, b = (uint8_t)fminf(255, v * 0.92f + 12);
   return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+#endif
 }
 
 void drawMoonIcon(int cx, int cy, int r, double elong) {
@@ -81,17 +105,13 @@ void showMoon(const Chart &now) {
   double e = moonElongation(now);
   setLandscape();
   tft.fillScreen(TFT_BLACK);
-  // Large Moon: 100x100 half-resolution pixels shown as 2x2 blocks.
+  // Large Moon, 200x200 at full resolution.
   static uint16_t line[200];
-  const int R = 50, X0 = 20, Y0 = 20;
+  const int R = 100, X0 = 20, Y0 = 20;
   tft.startWrite();
   tft.setAddrWindow(X0, Y0, 200, 200);
   for (int y = 0; y < 2 * R; y++) {
-    for (int x = 0; x < 2 * R; x++) {
-      uint16_t c = moonPixel((x + 0.5f - R) / R, (y + 0.5f - R) / R, e);
-      line[2 * x] = c; line[2 * x + 1] = c;
-    }
-    tft.pushPixels(line, 200);
+    for (int x = 0; x < 2 * R; x++) line[x] = moonPixel((x + 0.5f - R) / R, (y + 0.5f - R) / R, e);
     tft.pushPixels(line, 200);
   }
   tft.endWrite();
@@ -117,7 +137,8 @@ void showMoon(const Chart &now) {
   text8("Age " + String(age, 1) + " days", 244, 78, COL_TEXT, 1);
   text8("Full in " + String((int)lround(toFull)) + "d", 244, 96, COL_DIMTEXT, 1);
   text8("New in " + String((int)lround(toNew)) + "d", 244, 110, COL_DIMTEXT, 1);
-  text8(String("In ") + SIGN_NAMES[signOf(now.body[MOON].lon)], 244, 128, COL_TEXT, 1);
+  text8("Moon in", 244, 128, COL_DIMTEXT, 1);
+  text8(SIGN_NAMES[signOf(now.body[MOON].lon)], 244, 142, COL_TEXT, 1);
   button8(242, 170, 76, 30, "MEANING", false, COL_GOLD);
   button8(242, 206, 76, 30, "BACK", false, COL_DIMVIO);
   flushTouch();
