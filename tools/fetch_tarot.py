@@ -1,6 +1,6 @@
-"""Fetch the 22 Major Arcana from the original 1909 Rider-Waite-Smith deck
-(Pamela Colman Smith, public domain) on Wikimedia Commons, scale them for the
-240x320 portrait screen and write:
+"""Fetch all 78 cards of the original 1909 Rider-Waite-Smith deck (Pamela
+Colman Smith, public domain) from Wikimedia Commons, scale them to one card
+size (CARD_W x CARD_H, matching the card back drawn in src/tarot.cpp) and write:
   assets/tarot/NN.jpg   (baseline JPEGs, kept for reference)
   src/tarot_art.h       (the same JPEGs as C arrays, embedded in flash)
 Run by .github/workflows/fetch-art.yml (needs internet + Pillow)."""
@@ -9,7 +9,9 @@ from PIL import Image
 
 UA = "cyd-oracle-firmware-build/1.0 (https://github.com/bartlesonkn/cyd-oracle)"
 API = "https://commons.wikimedia.org/w/api.php"
-MAX_W, MAX_H = 240, 320
+CARD_W, CARD_H = 184, 316   # must match CARD_W/CARD_H in src/tarot.cpp
+MAX_H = CARD_H
+SUITS = ["Wands", "Cups", "Swords", "Pents"]   # Commons names: Wands01.jpg .. Pents14.jpg
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -34,6 +36,26 @@ def find_title(n):
     return pool[0]
 
 
+def exists(title):
+    info = api(action="query", titles=title, prop="imageinfo", iiprop="url")
+    page = next(iter(info["query"]["pages"].values()))
+    return "imageinfo" in page
+
+
+def find_minor(n):
+    suit, rank = SUITS[(n - 22) // 14], (n - 22) % 14 + 1
+    title = "File:%s%02d.jpg" % (suit, rank)
+    if exists(title):
+        return title
+    res = api(action="query", list="search", srnamespace=6, srlimit=20,
+              srsearch='intitle:"%s%02d"' % (suit, rank))
+    titles = [h["title"] for h in res["query"]["search"] if not h["title"].lower().endswith(".svg")]
+    if not titles:
+        sys.exit("no Commons file found for %s %d" % (suit, rank))
+    titles.sort(key=len)
+    return titles[0]
+
+
 def fetch(title):
     info = api(action="query", titles=title, prop="imageinfo", iiprop="url", iiurlheight=MAX_H * 2)
     page = next(iter(info["query"]["pages"].values()))
@@ -45,20 +67,21 @@ def fetch(title):
 
 def main():
     os.makedirs(os.path.join(ROOT, "assets", "tarot"), exist_ok=True)
+    total = 0
     blobs, sources = [], []
-    for n in range(22):
-        title = find_title(n)
+    for n in range(78):
+        title = find_title(n) if n < 22 else find_minor(n)
         img = fetch(title)
-        scale = min(MAX_W / img.width, MAX_H / img.height)
-        img = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
+        img = img.resize((CARD_W, CARD_H), Image.LANCZOS)
         buf = io.BytesIO()
-        img.save(buf, "JPEG", quality=88, optimize=True, progressive=False, subsampling=2)
+        img.save(buf, "JPEG", quality=80, optimize=True, progressive=False, subsampling=2)
         data = buf.getvalue()
         open(os.path.join(ROOT, "assets", "tarot", "%02d.jpg" % n), "wb").write(data)
         blobs.append((n, img.size, data))
         sources.append("%02d  %s" % (n, title))
-        print(n, title, img.size, len(data))
-        time.sleep(1)
+        total += len(data)
+        print(n, title, img.size, len(data), "total", total)
+        time.sleep(0.5)
     open(os.path.join(ROOT, "assets", "tarot", "SOURCES.txt"), "w").write(
         "Rider-Waite-Smith tarot, 1909, art by Pamela Colman Smith (public domain).\n"
         "Downloaded from Wikimedia Commons:\n" + "\n".join(sources) + "\n")
@@ -70,7 +93,8 @@ def main():
             out.append("  " + ",".join("0x%02X" % b for b in data[i:i + 24]) + ",")
         out.append("};")
     out.append("struct TarotArt { const uint8_t *jpg; uint32_t len; uint16_t w, h; };")
-    out.append("static const TarotArt TAROT_ART[22] = {")
+    out.append("#define TAROT_ART_COUNT %d" % len(blobs))
+    out.append("static const TarotArt TAROT_ART[TAROT_ART_COUNT] = {")
     for n, (w, h), data in blobs:
         out.append("  {TAROT_JPG_%02d, %d, %d, %d}," % (n, len(data), w, h))
     out.append("};")
