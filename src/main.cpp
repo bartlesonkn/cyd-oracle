@@ -105,6 +105,14 @@ static void enterBirthData() {
               editing && p.homeKnown ? fmtNum(p.homeLon) : "");
     p.homeLon = f;
   }
+  {
+    float lon = p.homeKnown ? p.homeLon : p.lon;
+    if ((p.homeKnown || p.placeKnown) && tzLonMismatch(p.homeTz, lon)) {
+      oracleScreen();
+      speak("Hmm. Your longitude and UTC offset do not agree. In the Americas both are ^negative^, "
+            "for example Chicago is -87.6 and -6. You can fix it under SETUP, EDIT BIRTH DATA.");
+    }
+  }
 
   p.valid = true;
   profile = p;

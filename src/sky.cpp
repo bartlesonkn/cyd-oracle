@@ -162,6 +162,18 @@ void showSky() {
   bool names = true;
   int y, mo, d, hh, mi;
   String summary;
+  float la, lo;
+  if (skyLocation(la, lo) && tzLonMismatch(profile.homeTz, lo)) {
+    char buf[96];
+    snprintf(buf, sizeof(buf), "longitude %.1f with UTC offset %s%.1f", lo, profile.homeTz >= 0 ? "+" : "",
+             profile.homeTz);
+    oracleScreen();
+    setMood(MOOD_SURPRISED);
+    speak(String("Wait. I have your home as ^") + buf + "^. Those do not match, so my sky may be upside "
+          "down in time. In the Americas both should be negative, like -87.6 and -6. Fix it in SETUP, "
+          "EDIT BIRTH DATA.");
+    setMood(MOOD_NORMAL);
+  }
   drawSky(names, y, mo, d, hh, mi, summary);
   flushTouch();
   while (true) {

@@ -39,6 +39,9 @@ void transitChart(Chart &out);
 double nowDayNumber();
 // Observer location for the sky map: home if known, else birth place.
 bool skyLocation(float &lat, float &lon);
+// True when a longitude is far from where its UTC offset says it should be
+// (usually a missing minus sign on a west longitude or the offset).
+bool tzLonMismatch(float tz, float lon);
 
 // Clock
 bool clockValid();

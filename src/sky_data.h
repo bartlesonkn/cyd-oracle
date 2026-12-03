@@ -321,7 +321,7 @@ static const SkyName SKY_NAMES[89] = {
   {"Ara", "Ara", 25800, -5600, 3},
   {"Ari", "Aries", 4200, 2200, 1},
   {"Aur", "Auriga", 8250, 3700, 1},
-  {"Boo", "Boötes", 22350, 3500, 1},
+  {"Boo", "Bootes", 22350, 3500, 1},
   {"Cae", "Caelum", 7350, -4200, 3},
   {"Cam", "Camelopardalis", 8400, 7200, 2},
   {"Cnc", "Cancer", 12825, 2700, 2},

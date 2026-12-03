@@ -153,6 +153,12 @@ bool skyLocation(float &lat, float &lon) {
   return false;
 }
 
+bool tzLonMismatch(float tz, float lon) {
+  float diff = fabsf(lon / 15.0f - tz);
+  if (diff > 12) diff = 24 - diff;
+  return diff > 3.5f;
+}
+
 bool clockValid() { return time(nullptr) > 1700000000; }
 
 static long daysFromCivil(int y, int m, int d) {
