@@ -73,6 +73,7 @@ class String {
   void toUpperCase() { for (auto &c : s) c = toupper((unsigned char)c); }
   String substring(unsigned a) const { return a < s.size() ? String(s.substr(a)) : String(); }
   String substring(unsigned a, unsigned b) const { return a < s.size() ? String(s.substr(a, b - a)) : String(); }
+  int indexOf(char c, int from) const { auto p = s.find(c, from); return p == std::string::npos ? -1 : (int)p; }
   int indexOf(char c) const { auto p = s.find(c); return p == std::string::npos ? -1 : (int)p; }
   bool startsWith(const char *p) const { return s.rfind(p, 0) == 0; }
   bool endsWith(const char *p) const { size_t l = strlen(p); return s.size() >= l && s.compare(s.size() - l, l, p) == 0; }

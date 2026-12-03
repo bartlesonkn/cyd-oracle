@@ -530,11 +530,24 @@ static void showBack() {
 }
 
 // -------------------------------------------------------------- daily draw -
-static void dailyCard(const Chart &natal, const Chart &now) {
+static void todaysCard(int &idx, bool &reversed) {
   uint32_t seed = dailySeed() * 2654435761u ^ 0x5EED7A20u;
   seed ^= seed >> 16;
-  int idx = seed % DECK_SIZE;
-  bool reversed = ((seed >> 8) % 10) < 3;
+  idx = seed % DECK_SIZE;
+  reversed = ((seed >> 8) % 10) < 3;
+}
+
+String tarotTodayText() {
+  int idx; bool reversed;
+  todaysCard(idx, reversed);
+  const Card &c = DECK[idx];
+  return String(c.name) + (reversed ? " (reversed)" : "") + " - " + c.keywords + "\n" +
+         (reversed ? c.reversed : c.upright) + "\nOn the card: " + c.scene;
+}
+
+static void dailyCard(const Chart &natal, const Chart &now) {
+  int idx; bool reversed;
+  todaysCard(idx, reversed);
 
   showBack();
   flushTouch();

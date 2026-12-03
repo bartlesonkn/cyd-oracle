@@ -19,6 +19,8 @@ class Preferences {
   float getFloat(const char *key, float d) { return has(key) ? atof(simPrefs[k(key)].c_str()) : d; }
   String getString(const char *key, const char *d) { return has(key) ? String(simPrefs[k(key)]) : String(d); }
   size_t getString(const char *key, char *buf, size_t n) { std::string v = has(key) ? simPrefs[k(key)] : ""; strlcpy(buf, v.c_str(), n); return v.size(); }
+  uint16_t getUShort(const char *key, uint16_t d) { return has(key) ? atoi(simPrefs[k(key)].c_str()) : d; }
+  void putUShort(const char *key, uint16_t v) { simPrefs[k(key)] = std::to_string(v); }
   void putBool(const char *key, bool v) { simPrefs[k(key)] = v ? "1" : "0"; }
   void putInt(const char *key, int v) { simPrefs[k(key)] = std::to_string(v); }
   void putShort(const char *key, short v) { simPrefs[k(key)] = std::to_string(v); }

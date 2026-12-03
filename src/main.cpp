@@ -1,6 +1,7 @@
 // The Oracle: a birth chart fortune teller for the ESP32 Cheap Yellow Display.
 #include <Arduino.h>
 #include <WiFi.h>
+#include "mail.h"
 #include "hw.h"
 #include "store.h"
 #include "oracle.h"
@@ -359,8 +360,8 @@ void loop() {
     transitChart(now);
     showMoon(now);
   } else {
-    static const char *const more[] = {"SWITCH PERSON", "ORACLE STYLE", "SETUP", "BACK"};
-    int m = menuList("MORE", more, 4);
+    static const char *const more[] = {"SWITCH PERSON", "EMAIL CHART + READING", "ORACLE STYLE", "SETUP", "BACK"};
+    int m = menuList("MORE", more, 5);
     if (m == 0) {
       int slot;
       if (pickPerson("Who seeks the Oracle?", true, true, slot)) {
@@ -370,7 +371,11 @@ void loop() {
         speak("Hello, ^" + whoName() + "^. Your stars are ready.");
         setMood(MOOD_NORMAL);
       }
-    } else if (m == 1) styleScreen();
-    else if (m == 2) setupMenu();
+    } else if (m == 1) {
+      bool ok = clockValid();
+      if (ok) transitChart(now);
+      emailReading(natal, ok ? now : natal, ok);
+    } else if (m == 2) styleScreen();
+    else if (m == 3) setupMenu();
   }
 }
