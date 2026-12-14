@@ -1,4 +1,6 @@
+// Display, touch and RGB LED for the ESP32-2432S028 "Cheap Yellow Display".
 #include "hw.h"
+#ifndef BOARD_SUPERMINI_S3
 #include "config.h"
 #include <SPI.h>
 #include <XPT2046_Touchscreen.h>
@@ -222,3 +224,10 @@ void ledColor(uint8_t r, uint8_t g, uint8_t b) {
   ledcWrite(1, 255 - g);
   ledcWrite(2, 255 - b);
 }
+
+// Touch boards tap the buttons directly: no knob focus needed.
+void navReset() {}
+void navStop(int, int, int, int, uint16_t, const char *) {}
+bool displayInverted() { return true; }
+void toggleInvert() {}
+#endif  // !BOARD_SUPERMINI_S3

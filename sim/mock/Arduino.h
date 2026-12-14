@@ -93,3 +93,4 @@ inline String operator+(const String &a, int v) { return String(a.s + std::to_st
 
 struct SerialClass { void begin(int) {} template <class T> void println(T) {} };
 extern SerialClass Serial;
+void neopixelWrite(int, int, int, int);

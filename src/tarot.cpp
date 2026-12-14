@@ -1,6 +1,7 @@
 #include "tarot.h"
 #include "deck.h"
 #include "hw.h"
+#include "config.h"
 #include "oracle.h"
 #include "texts.h"
 #include "store.h"
@@ -558,7 +559,11 @@ static void dailyCard(const Chart &natal, const Chart &now) {
     // Blinking hint on the card, pulsing LED.
     bool on = ((millis() - t0) / 500) % 2 == 0;
     tft.fillRect(80, 290, 80, 10, field);
+    #if HAS_TOUCH
     if (on) text8c("tap to flip", 120, 291, COL_GOLD, 1, field);
+#else
+    if (on) text8c("press to flip", 120, 291, COL_GOLD, 1, field);
+#endif
     float b = 0.5f + 0.5f * sinf(millis() / 300.0f);
     ledColor(40 * b, 0, 80 * b);
     delay(10);
@@ -646,6 +651,7 @@ static void cardGrid(int suit) {
       int bx = 6 + (k / 7) * 156, by = y0 + (k % 7) * rh;
       tft.drawRect(bx, by, 152, rh - 3, COL_VIOLET);
       tft.drawRect(bx + 1, by + 1, 150, rh - 5, COL_VIOLET);
+      navStop(bx, by, 152, rh - 3, COL_VIOLET, "");
       if (suit == 0) {
         text8(cardNumeral(idx), bx + 6, by + 8, COL_GOLD, 1);
         text8(DECK[idx].name, bx + 38, by + 8, COL_TEXT, 1);

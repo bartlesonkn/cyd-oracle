@@ -199,7 +199,10 @@ static String report(const Chart &natal, const Chart &now, bool clockOk) {
   snprintf(buf, sizeof(buf), "Born %04d-%02d-%02d", profile.year, profile.month, profile.day);
   s += buf;
   if (profile.timeKnown) { snprintf(buf, sizeof(buf), " at %02d:%02d (UTC%+.1f)", profile.hour, profile.minute, profile.birthTz); s += buf; }
-  if (profile.placeKnown) { snprintf(buf, sizeof(buf), ", %.2f, %.2f", profile.lat, profile.lon); s += buf; }
+  if (profile.placeKnown) {
+    if (profile.birthPlace[0]) s += String(" in ") + profile.birthPlace;
+    snprintf(buf, sizeof(buf), " (%.2f, %.2f)", profile.lat, profile.lon); s += buf;
+  }
   s += "\n\n";
   s += placements(natal) + "\n";
   if (clockOk) {

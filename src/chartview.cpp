@@ -170,6 +170,7 @@ static void drawList(const Chart &n, const Chart &now, bool showNow) {
     int sg = signOf(lon);
     glyph(SIGN_GLYPHS[sg], LIST_X + 47, y + 7, ELEMENT_COL[sg % 4]);
     if (retro) text8("R", LIST_X + 58, y + 4, 0xF800, 1);
+    navStop(LIST_X - 2, y, 78, ROW_H, 0, "");
   }
   button8(LIST_X, 170, 76, 22, "READ", false, COL_GOLD);
   button8(LIST_X, 194, 76, 22, showNow ? "BIRTH" : "TODAY");

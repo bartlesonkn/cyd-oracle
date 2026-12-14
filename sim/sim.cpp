@@ -83,6 +83,45 @@ TS_Point simPoint() {
   return p;
 }
 
+#ifdef SIM_KNOB
+// Knob board (SuperMini S3): script lines are "R n shot" (turn n detents),
+// "P ms shot" (press the knob for ms) or "B ms shot" (press BACK for ms).
+struct KStep { char op; int val; std::string shot; };
+static std::vector<KStep> kscript;
+static bool kReady() {
+  if (stepIdx >= kscript.size()) {
+    if (nowMs - phaseStart > gapMs) { fprintf(stderr, "script done at %.0f ms\n", nowMs); exit(0); }
+    return false;
+  }
+  return true;
+}
+int simKnobDelta() {
+  if (!kReady()) return 0;
+  KStep &s = kscript[stepIdx];
+  if (s.op != 'R' || nowMs - phaseStart <= gapMs) return 0;
+  if (!s.shot.empty()) savePPM(s.shot);
+  stepIdx++; phaseStart = nowMs;
+  return s.val;
+}
+static bool simButton(char op) {
+  if (!kReady()) return false;
+  KStep &s = kscript[stepIdx];
+  if (s.op != op) return false;
+  if (!pressing) {
+    if (nowMs - phaseStart > gapMs) {
+      if (!s.shot.empty()) savePPM(s.shot);
+      pressing = true; phaseStart = nowMs;
+    }
+    return false;
+  }
+  if (nowMs - phaseStart > s.val) { pressing = false; phaseStart = nowMs; stepIdx++; return false; }
+  return true;
+}
+bool simKnobDown() { return simButton('P'); }
+bool simBackDown() { return simButton('B'); }
+#endif
+void neopixelWrite(int, int, int, int) {}
+
 // JPEG stand-in: decode the real card with PIL beforehand is overkill; draw a
 // cream card with a dark frame so layout and flipping can be checked.
 #include "TJpg_Decoder.h"
@@ -106,7 +145,13 @@ int main(int argc, char **argv) {
   if (epoch) { clockBase = epoch; clockSetAt = 0; }
   if (argc > 4) { FILE *f = fopen(argv[4], "r"); char k[128], v[128]; while (fscanf(f, "%127s %127[^\n]", k, v) == 2) simPrefs[k] = v; fclose(f); }
   int x, y, h; char name[128];
+#ifdef SIM_KNOB
+  char op[8];
+  while (scanf("%7s %d %127s", op, &h, name) == 3) kscript.push_back({op[0], h, name[0] == '-' ? "" : name});
+  (void)x; (void)y;
+#else
   while (scanf("%d %d %d %127s", &x, &y, &h, name) == 4) script.push_back({x, y, name[0] == '-' ? "" : name, h});
+#endif
   setup();
   for (;;) loop();
 }

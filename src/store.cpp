@@ -1,5 +1,6 @@
 #include "store.h"
 #include "config.h"
+#include "cities.h"
 #include <Preferences.h>
 #include <WiFi.h>
 #include <sys/time.h>
@@ -31,6 +32,10 @@ static void readProfile(const char *nsName, Profile &pr) {
   pr.homeKnown = p.getBool("hk", false);
   pr.homeLat = p.getFloat("hlat", 0);
   pr.homeLon = p.getFloat("hlon", 0);
+  p.getString("bplace", pr.birthPlace, sizeof(pr.birthPlace));
+  p.getString("hplace", pr.homePlace, sizeof(pr.homePlace));
+  pr.homeZone = p.getInt("hzone", -1);
+  if (pr.homeZone >= tzCount()) pr.homeZone = -1;
   p.end();
 }
 
@@ -53,6 +58,9 @@ static void writeProfile(const char *nsName, const Profile &pr) {
   p.putBool("hk", pr.homeKnown);
   p.putFloat("hlat", pr.homeLat);
   p.putFloat("hlon", pr.homeLon);
+  p.putString("bplace", pr.birthPlace);
+  p.putString("hplace", pr.homePlace);
+  p.putInt("hzone", pr.homeZone);
   p.end();
 }
 
@@ -171,15 +179,21 @@ static long daysFromCivil(int y, int m, int d) {
   return era * 146097 + (long)doe - 719468;
 }
 
+float homeOffsetNow() {
+  if (profile.homeZone >= 0) return tzOffsetAtUtc(profile.homeZone, (int64_t)time(nullptr));
+  return profile.homeTz;
+}
+
 void setClockLocal(int y, int mo, int d, int h, int mi) {
   long days = daysFromCivil(y, mo, d);
-  time_t t = (time_t)days * 86400 + h * 3600 + mi * 60 - (time_t)(profile.homeTz * 3600);
+  float off = profile.homeZone >= 0 ? tzOffsetAtLocal(profile.homeZone, y, mo, d, h, mi) : profile.homeTz;
+  time_t t = (time_t)days * 86400 + h * 3600 + mi * 60 - (time_t)(off * 3600);
   struct timeval tv = {t, 0};
   settimeofday(&tv, nullptr);
 }
 
 void localNow(int &y, int &mo, int &d, int &h, int &mi, int &wday) {
-  time_t t = time(nullptr) + (time_t)(profile.homeTz * 3600);
+  time_t t = time(nullptr) + (time_t)(homeOffsetNow() * 3600);
   struct tm tmv;
   gmtime_r(&t, &tmv);
   y = tmv.tm_year + 1900; mo = tmv.tm_mon + 1; d = tmv.tm_mday;
@@ -187,7 +201,7 @@ void localNow(int &y, int &mo, int &d, int &h, int &mi, int &wday) {
 }
 
 uint32_t localDayIndex() {
-  time_t t = time(nullptr) + (time_t)(profile.homeTz * 3600);
+  time_t t = time(nullptr) + (time_t)(homeOffsetNow() * 3600);
   return (uint32_t)(t / 86400);
 }
 

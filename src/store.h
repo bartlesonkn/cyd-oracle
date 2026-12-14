@@ -15,6 +15,10 @@ struct Profile {
   float homeTz = 0;       // UTC offset where you live now, hours
   bool homeKnown = false; // where you live now (for the sky map); falls back to birth place
   float homeLat = 0, homeLon = 0;
+  // Picked from the city list (empty / -1 when typed in by hand).
+  char birthPlace[33] = "";
+  char homePlace[33] = "";
+  int homeZone = -1;      // time zone rule of home: daylight saving follows it automatically
 };
 
 extern Profile profile;
@@ -42,6 +46,10 @@ bool skyLocation(float &lat, float &lon);
 // True when a longitude is far from where its UTC offset says it should be
 // (usually a missing minus sign on a west longitude or the offset).
 bool tzLonMismatch(float tz, float lon);
+
+// UTC offset where you live, right now (follows daylight saving when the
+// home city is known, otherwise the fixed homeTz).
+float homeOffsetNow();
 
 // Clock
 bool clockValid();
