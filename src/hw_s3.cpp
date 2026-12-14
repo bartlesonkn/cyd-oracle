@@ -146,7 +146,8 @@ void navStop(int x, int y, int w, int h, uint16_t border, const char *label) {
     stops[k] = stops[k - 1];
     k--;
   }
-  stops[k] = {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h, border, ""};
+  stops[k].x = x; stops[k].y = y; stops[k].w = w; stops[k].h = h;
+  stops[k].border = border;
   strlcpy(stops[k].label, label ? label : "", sizeof(stops[k].label));
   nStops++;
   if (k <= focus && nStops > 1 && shown) focus++;
