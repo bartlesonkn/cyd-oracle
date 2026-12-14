@@ -163,7 +163,7 @@ void showSky() {
   int y, mo, d, hh, mi;
   String summary;
   float la, lo;
-  if (skyLocation(la, lo) && tzLonMismatch(profile.homeTz, lo)) {
+  if (skyLocation(la, lo) && profile.homeZone < 0 && tzLonMismatch(profile.homeTz, lo)) {
     char buf[96];
     snprintf(buf, sizeof(buf), "longitude %.1f with UTC offset %s%.1f", lo, profile.homeTz >= 0 ? "+" : "",
              profile.homeTz);

@@ -3,6 +3,7 @@
 #include <WiFi.h>
 #include "mail.h"
 #include "hw.h"
+#include "config.h"
 #include "store.h"
 #include "oracle.h"
 #include "texts.h"
@@ -10,6 +11,7 @@
 #include "tarot.h"
 #include "moon.h"
 #include "sky.h"
+#include "cities.h"
 
 static int daysInMonth(int y, int m) {
   static const int D[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
@@ -42,6 +44,118 @@ static bool askNumber(const String &prompt, const String &hint, float lo, float 
   }
 }
 
+static String fmtOffset(float tz) {
+  int mins = (int)lroundf(fabsf(tz) * 60);
+  String s = String("UTC") + (tz < 0 ? "-" : "+") + (mins / 60);
+  if (mins % 60) s += ":" + String(mins % 60 < 10 ? "0" : "") + (mins % 60);
+  return s;
+}
+
+// One screen for a whole date and time: each line has -/+ steppers.
+// timeKnown (optional) adds a TIME UNKNOWN toggle that greys out the time.
+static void dateTimeScreen(const char *title, int &y, int &mo, int &d, int &h, int &mi, bool *timeKnown,
+                           int yLo, int yHi) {
+  static const char *const MON[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  static const char *const LBL[5] = {"YEAR", "MON", "DAY", "HOUR", "MIN"};
+  const int ry0 = 26, pitch = 31, rh = 27;
+  const int bx[4] = {58, 104, 232, 274}, bw[4] = {42, 34, 38, 42};
+  static const char *const STEP_LBL[4] = {"-10", "-1", "+1", "+10"};
+  const int steps[4] = {-10, -1, 1, 10};
+  auto hasBig = [](int row) { return row == 0 || row == 4; };   // year and minute get +/-10
+  bool known = timeKnown ? *timeKnown : true;
+  auto drawValue = [&](int row) {
+    int ry = ry0 + row * pitch;
+    tft.fillRect(140, ry, 90, rh, TFT_BLACK);
+    String v;
+    if (row >= 3 && !known) v = "--";
+    else if (row == 0) v = String(y);
+    else if (row == 1) v = MON[mo - 1];
+    else if (row == 2) v = String(d);
+    else { char b[4]; snprintf(b, sizeof(b), "%02d", row == 3 ? h : mi); v = b; }
+    keepCase = true;
+    text8c(v, 185, ry + (rh - 16) / 2, row >= 3 && !known ? COL_DIMTEXT : COL_TEXT, 2);
+    keepCase = false;
+  };
+  auto drawToggle = [&]() {
+    button8(4, 190, 156, 34, known ? "TIME UNKNOWN" : "ADD TIME", false, COL_DIMVIO);
+  };
+  setLandscape();
+  tft.fillScreen(TFT_BLACK);
+  text8c(title, 160, 5, COL_GOLD, 2);
+  for (int row = 0; row < 5; row++) {
+    int ry = ry0 + row * pitch;
+    text8(LBL[row], 4, ry + (rh - 16) / 2, COL_GOLD, 2);
+    for (int k = 0; k < 4; k++) {
+      if ((k == 0 || k == 3) && !hasBig(row)) continue;
+      button8(bx[k], ry, bw[k], rh, STEP_LBL[k]);
+    }
+    drawValue(row);
+  }
+  if (timeKnown) drawToggle();
+  button8(timeKnown ? 166 : 84, 190, timeKnown ? 150 : 152, 34, "OK", false, COL_GOLD);
+  flushTouch();
+  auto clampDay = [&]() { int dm = daysInMonth(y, mo); if (d > dm) d = dm; };
+  while (true) {
+    int x, ty;
+    if (!pollTap(x, ty)) { delay(5); continue; }
+    if (ty >= 188) {
+      if (timeKnown && x < 162) { known = !known; drawToggle(); drawValue(3); drawValue(4); continue; }
+      if (x >= (timeKnown ? 166 : 84)) break;
+      continue;
+    }
+    int row = (ty - ry0) / pitch;
+    if (ty < ry0 || row > 4 || ty > ry0 + row * pitch + rh) continue;
+    int k = -1;
+    for (int i = 0; i < 4; i++) if (x >= bx[i] && x < bx[i] + bw[i]) k = i;
+    if (k < 0 || ((k == 0 || k == 3) && !hasBig(row))) continue;
+    if (row >= 3 && !known) { known = true; if (timeKnown) drawToggle(); drawValue(3); drawValue(4); }
+    int st = steps[k];
+    if (row == 0) { y = constrain(y + st, yLo, yHi); clampDay(); drawValue(2); }
+    else if (row == 1) { mo = (mo - 1 + st + 120) % 12 + 1; clampDay(); drawValue(2); }
+    else if (row == 2) { int dm = daysInMonth(y, mo); d = (d - 1 + st + dm * 10) % dm + 1; }
+    else if (row == 3) h = (h + st + 240) % 24;
+    else mi = (mi + st + 600) % 60;
+    drawValue(row);
+  }
+  if (timeKnown) *timeKnown = known;
+}
+
+// The city part of a saved place label ("Chicago, IL" -> "Chicago").
+static String placeQuery(const char *place) {
+  String s = place;
+  int c = s.indexOf(',');
+  return c > 0 ? s.substring(0, c) : s;
+}
+
+// Type a city name and pick it from the matches.
+// Returns 1 = picked, 0 = not listed (enter numbers by hand), -1 = skipped.
+// Each match shows the UTC offset in force at `when` (y, mo, d, h, mi), or now if null.
+static int pickCity(const String &prompt, const char *skipLabel, const String &initial, CityHit &hit,
+                    String &label, const int *when = nullptr) {
+  String q = initial;
+  while (true) {
+    if (!keyboardInput(prompt, q, 24, skipLabel)) return -1;
+    static CityHit hits[5];
+    static String labels[5], shown[5];
+    const char *opts[7];
+    int n = citySearch(q, hits, 5);
+    for (int i = 0; i < n; i++) {
+      labels[i] = cityLabel(hits[i]);
+      int z = cityZone(hits[i].idx);
+      float off = when ? tzOffsetAtLocal(z, when[0], when[1], when[2], when[3], when[4])
+                       : tzOffsetAtUtc(z, (int64_t)time(nullptr));
+      shown[i] = labels[i] + "  " + fmtOffset(off);
+      opts[i] = shown[i].c_str();
+    }
+    opts[n] = "SEARCH AGAIN";
+    opts[n + 1] = "NOT LISTED: TYPE IT IN";
+    int c = menuList(n ? "Which one?" : "No city by that name", opts, n + 2);
+    if (c < n) { hit = hits[c]; label = labels[c]; return 1; }
+    if (c == n + 1) return 0;
+  }
+}
+
 static void enterBirthData() {
   Profile p = profile;
   bool editing = profile.valid;
@@ -53,60 +167,76 @@ static void enterBirthData() {
   }
 
   float f;
-  askNumber("What YEAR were you born?", "e.g. 1990", 1900, 2099, f, false, false, nullptr,
-            editing ? String(p.year) : "");
-  p.year = (int)f;
-  askNumber("Birth MONTH?", "1 = January ... 12 = December", 1, 12, f, false, false, nullptr,
-            editing ? String(p.month) : "");
-  p.month = (int)f;
-  askNumber("Birth DAY of the month?", "1 - " + String(daysInMonth(p.year, p.month)), 1,
-            daysInMonth(p.year, p.month), f, false, false, nullptr, editing ? String(p.day) : "");
-  p.day = (int)f;
+  // Birth date and time on one screen. The time sets the Moon exactly and the rising sign.
+  if (!editing) { p.year = 1990; p.month = 1; p.day = 1; p.hour = 12; p.minute = 0; p.timeKnown = true; }
+  dateTimeScreen("When were you born?", p.year, p.month, p.day, p.hour, p.minute, &p.timeKnown, 1900, 2099);
+  if (!p.timeKnown) { p.hour = 12; p.minute = 0; }
 
-  // Birth time: always asked. It sets the Moon exactly and the rising sign.
-  p.timeKnown = askNumber("What HOUR were you born? (0-23)",
-                          "24h clock: 3 PM = 15. See your birth certificate.", 0, 23, f,
-                          false, false, "I DON'T KNOW",
-                          editing && p.timeKnown ? String(p.hour) : "");
-  if (p.timeKnown) {
-    p.hour = (int)f;
-    askNumber("And the MINUTE? (0-59)", "e.g. 7:45 -> 45", 0, 59, f, false, false, nullptr,
-              editing && p.timeKnown ? String(p.minute) : "");
-    p.minute = (int)f;
-  } else {
-    p.hour = 12; p.minute = 0;
-  }
-
-  askNumber("UTC offset where you were BORN?",
-            "NY -5 (summer -4), LA -8, London 0, India 5.5", -12, 14, f, true, true,
-            nullptr, editing ? fmtNum(p.birthTz) : "");
-  p.birthTz = f;
-
-  p.placeKnown = askNumber("Birth place LATITUDE?", "North +, South -. e.g. New York 40.7", -90,
-                           90, f, true, true, "SKIP PLACE",
-                           editing && p.placeKnown ? fmtNum(p.lat) : "");
-  if (p.placeKnown) {
-    p.lat = f;
-    askNumber("Birth place LONGITUDE?", "East +, West -. e.g. New York -74.0", -180, 180, f, true,
-              true, nullptr, editing ? fmtNum(p.lon) : "");
-    p.lon = f;
-  }
-
-  askNumber("UTC offset where you LIVE now?", "Used for today's date and readings", -12, 14, f,
-            true, true, nullptr, fmtNum(editing ? p.homeTz : p.birthTz));
-  p.homeTz = f;
-
-  // Where you live now, for tonight's sky map.
-  p.homeKnown = askNumber("LATITUDE where you live now?", "For the sky map. North +, South -",
-                          -90, 90, f, true, true, "SAME AS BIRTH",
-                          editing && p.homeKnown ? fmtNum(p.homeLat) : "");
-  if (p.homeKnown) {
-    p.homeLat = f;
-    askNumber("LONGITUDE where you live now?", "East +, West -", -180, 180, f, true, true, nullptr,
-              editing && p.homeKnown ? fmtNum(p.homeLon) : "");
-    p.homeLon = f;
-  }
+  // Birth place: pick the city; its time zone gives the UTC offset at birth.
+  int birthZone = -1;
   {
+    CityHit hit; String label;
+    String initial = editing && p.birthPlace[0] ? placeQuery(p.birthPlace) : String("");
+    const int when[5] = {p.year, p.month, p.day, p.hour, p.minute};
+    int r = pickCity("What CITY were you born in?", "SKIP PLACE", initial, hit, label, when);
+    if (r == 1) {
+      p.placeKnown = true;
+      cityCoords(hit.idx, p.lat, p.lon);
+      strlcpy(p.birthPlace, label.c_str(), sizeof(p.birthPlace));
+      birthZone = cityZone(hit.idx);
+      p.birthTz = tzOffsetAtLocal(birthZone, p.year, p.month, p.day, p.hour, p.minute);
+    } else {
+      p.birthPlace[0] = 0;
+      askNumber("UTC offset where you were BORN?",
+                "NY -5 (summer -4), LA -8, London 0, India 5.5", -12, 14, f, true, true,
+                nullptr, editing ? fmtNum(p.birthTz) : "");
+      p.birthTz = f;
+      p.placeKnown = r == 0 &&
+                     askNumber("Birth place LATITUDE?", "North +, South -. e.g. New York 40.7", -90,
+                               90, f, true, true, "SKIP PLACE",
+                               editing && p.placeKnown ? fmtNum(p.lat) : "");
+      if (p.placeKnown) {
+        p.lat = f;
+        askNumber("Birth place LONGITUDE?", "East +, West -. e.g. New York -74.0", -180, 180, f, true,
+                  true, nullptr, editing ? fmtNum(p.lon) : "");
+        p.lon = f;
+      }
+    }
+  }
+
+  // Where you live now: today's date, daylight saving and the sky map.
+  {
+    CityHit hit; String label;
+    String initial = editing && p.homePlace[0] ? placeQuery(p.homePlace) : String("");
+    int r = pickCity("What CITY do you live in now?", "SAME AS BIRTH", initial, hit, label);
+    p.homeZone = -1;
+    p.homePlace[0] = 0;
+    if (r == 1) {
+      p.homeKnown = true;
+      cityCoords(hit.idx, p.homeLat, p.homeLon);
+      strlcpy(p.homePlace, label.c_str(), sizeof(p.homePlace));
+      p.homeZone = cityZone(hit.idx);
+    } else if (r < 0 && birthZone >= 0) {
+      p.homeKnown = false;          // same place as birth
+      p.homeZone = birthZone;
+    } else {
+      askNumber("UTC offset where you LIVE now?", "Used for today's date and readings", -12, 14, f,
+                true, true, nullptr, fmtNum(editing ? p.homeTz : p.birthTz));
+      p.homeTz = f;
+      p.homeKnown = r == 0 &&
+                    askNumber("LATITUDE where you live now?", "For the sky map. North +, South -",
+                              -90, 90, f, true, true, "SAME AS BIRTH",
+                              editing && p.homeKnown ? fmtNum(p.homeLat) : "");
+      if (p.homeKnown) {
+        p.homeLat = f;
+        askNumber("LONGITUDE where you live now?", "East +, West -", -180, 180, f, true, true, nullptr,
+                  editing && p.homeKnown ? fmtNum(p.homeLon) : "");
+        p.homeLon = f;
+      }
+    }
+    if (p.homeZone >= 0) p.homeTz = tzOffsetAtUtc(p.homeZone, (int64_t)time(nullptr));
+  }
+  if (p.homeZone < 0) {
     float lon = p.homeKnown ? p.homeLon : p.lon;
     if ((p.homeKnown || p.placeKnown) && tzLonMismatch(p.homeTz, lon)) {
       oracleScreen();
@@ -123,12 +253,7 @@ static void enterBirthData() {
 static void enterDate() {
   int y = 2026, mo = 1, d = 1, h = 12, mi = 0, wd;
   if (clockValid()) localNow(y, mo, d, h, mi, wd);
-  float f;
-  askNumber("Today's YEAR?", "", 2024, 2099, f, false, false, nullptr, String(y)); y = (int)f;
-  askNumber("Today's MONTH?", "1 - 12", 1, 12, f, false, false, nullptr, String(mo)); mo = (int)f;
-  askNumber("Today's DAY?", "", 1, daysInMonth(y, mo), f, false, false, nullptr, String(d)); d = (int)f;
-  askNumber("Current HOUR? (0-23)", "", 0, 23, f, false, false, nullptr, String(h)); h = (int)f;
-  askNumber("Current MINUTE?", "", 0, 59, f, false, false, nullptr, String(mi)); mi = (int)f;
+  dateTimeScreen("Today's date and time", y, mo, d, h, mi, nullptr, 2024, 2099);
   setClockLocal(y, mo, d, h, mi);
 }
 
@@ -255,14 +380,24 @@ static void peopleMenu() {
 static void setupMenu() {
   while (true) {
     static const char *const opts[] = {"ORACLE STYLE", "PEOPLE", "EDIT BIRTH DATA", "WIFI + TIME SYNC",
-                                       "SET DATE AND TIME", "CALIBRATE TOUCH", "BACK"};
+                                       "SET DATE AND TIME",
+#if HAS_TOUCH
+                                       "CALIBRATE TOUCH",
+#else
+                                       "INVERT COLOURS",
+#endif
+                                       "BACK"};
     int c = menuList("SETUP", opts, 7);
     if (c == 0) styleScreen();
     else if (c == 1) { peopleMenu(); return; }
     else if (c == 2) enterBirthData();
     else if (c == 3) wifiSetup();
     else if (c == 4) enterDate();
+#if HAS_TOUCH
     else if (c == 5) runTouchCalibration();
+#else
+    else if (c == 5) toggleInvert();
+#endif
     else return;
   }
 }
@@ -283,12 +418,15 @@ static bool ensureClock() {
 
 void setup() {
   Serial.begin(115200);
+  Serial.println("[oracle] boot");
   hwBegin();
   loadStyle();
   loadProfile();
   oracleBegin();
 
+#if HAS_TOUCH
   if (!touchCalibrated() || touchHeldAtBoot()) runTouchCalibration();
+#endif
 
   oracleScreen();
   if (wifiHaveCreds()) syncWithFace();
@@ -346,11 +484,20 @@ void loop() {
     if (!ensureClock()) return;
     float lat, lon;
     if (!skyLocation(lat, lon)) {
-      float f;
-      if (!askNumber("LATITUDE where you live now?", "North +, South -", -90, 90, f, true, true, "CANCEL", "")) return;
-      profile.homeLat = f;
-      if (!askNumber("LONGITUDE where you live now?", "East +, West -", -180, 180, f, true, true, "CANCEL", "")) return;
-      profile.homeLon = f;
+      CityHit hit; String label;
+      int r = pickCity("What CITY do you live in now?", "CANCEL", "", hit, label);
+      if (r < 0) return;
+      if (r == 1) {
+        cityCoords(hit.idx, profile.homeLat, profile.homeLon);
+        strlcpy(profile.homePlace, label.c_str(), sizeof(profile.homePlace));
+        profile.homeZone = cityZone(hit.idx);
+      } else {
+        float f;
+        if (!askNumber("LATITUDE where you live now?", "North +, South -", -90, 90, f, true, true, "CANCEL", "")) return;
+        profile.homeLat = f;
+        if (!askNumber("LONGITUDE where you live now?", "East +, West -", -180, 180, f, true, true, "CANCEL", "")) return;
+        profile.homeLon = f;
+      }
       profile.homeKnown = true;
       saveProfile();
     }

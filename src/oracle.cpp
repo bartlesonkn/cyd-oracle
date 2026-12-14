@@ -455,9 +455,11 @@ void button8(int x, int y, int w, int h, const char *label, bool pressed, uint16
   int size = (len * 12 + 4 <= w) ? 2 : 1;
   int th = 8 * size;
   text8c(label, x + w / 2, y + (h - th) / 2, pressed ? TFT_BLACK : COL_TEXT, size, bg);
+  if (!pressed && label[0]) navStop(x, y, w, h, border, label);
 }
 
 static void dialogBox() {
+  navReset();
   tft.fillRect(0, BOX_Y, 320, BOX_H, TFT_BLACK);
   tft.drawRect(2, BOX_Y, 316, BOX_H - 2, COL_VIOLET);
   tft.drawRect(4, BOX_Y + 2, 312, BOX_H - 6, COL_DIMVIO);

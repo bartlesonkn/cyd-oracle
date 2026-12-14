@@ -11,23 +11,37 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install platformio
-      - run: pio run
+      - run: pio run -e cyd -e supermini-s3
+      - name: Name the images per board
+        run: |
+          mkdir -p out
+          cp .pio/build/cyd/oracle-merged.bin out/oracle-merged.bin
+          cp .pio/build/cyd/firmware.bin out/firmware.bin
+          cp .pio/build/cyd/bootloader.bin out/bootloader.bin
+          cp .pio/build/cyd/partitions.bin out/partitions.bin
+          cp .pio/build/supermini-s3/oracle-merged.bin out/oracle-supermini-s3-merged.bin
+          cp .pio/build/supermini-s3/firmware.bin out/supermini-s3-firmware.bin
       - uses: actions/upload-artifact@v4
         with:
           name: oracle-firmware
-          path: |
-            .pio/build/cyd/oracle-merged.bin
-            .pio/build/cyd/firmware.bin
-            .pio/build/cyd/bootloader.bin
-            .pio/build/cyd/partitions.bin
+          path: out/*
+      - name: Keep branch builds on a firmware branch (easy to fetch without the artifact zip)
+        if: github.ref != 'refs/heads/main'
+        run: |
+          B="firmware-builds/${GITHUB_REF_NAME}"
+          cd out
+          git init -q -b "$B"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Firmware for ${GITHUB_SHA}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$B"
       - name: Publish "latest" release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest -y --cleanup-tag || true
-          gh release create latest \
-            .pio/build/cyd/oracle-merged.bin .pio/build/cyd/firmware.bin \
-            .pio/build/cyd/bootloader.bin .pio/build/cyd/partitions.bin \
+          gh release create latest out/* \
             --target "$GITHUB_SHA" --title "Latest build" \
-            --notes "Flash the single image at offset 0: esptool.py --chip esp32 --baud 921600 write_flash 0x0 oracle-merged.bin"
+            --notes "CYD: flash oracle-merged.bin at 0x0 (esptool.py --chip esp32 --baud 921600 write_flash 0x0 oracle-merged.bin). SuperMini S3: flash oracle-supermini-s3-merged.bin at 0x0 (esptool.py --chip esp32s3 write_flash 0x0 oracle-supermini-s3-merged.bin, or Adafruit WebSerial ESPTool). Flashing the merged image erases saved settings."
