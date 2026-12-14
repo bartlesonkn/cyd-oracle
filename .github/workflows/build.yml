@@ -25,6 +25,17 @@ jobs:
         with:
           name: oracle-firmware
           path: out/*
+      - name: Keep branch builds on a firmware branch (easy to fetch without the artifact zip)
+        if: github.ref != 'refs/heads/main'
+        run: |
+          B="firmware-builds/${GITHUB_REF_NAME}"
+          cd out
+          git init -q -b "$B"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Firmware for ${GITHUB_SHA}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$B"
       - name: Publish "latest" release
         if: github.ref == 'refs/heads/main'
         env:
