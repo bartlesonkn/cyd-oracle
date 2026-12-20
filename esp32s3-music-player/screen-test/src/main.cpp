@@ -1,18 +1,15 @@
 // Screen test for the ESP32-S3 music player hardware.
 //
-// Checks the SPI TFT (colours, edges/offsets, gradients, speed), the rotary encoder,
-// the PUSH and K0 keys, the backlight and the battery voltage reader.
+// Checks the SPI TFT (colours, edges/offsets, gradients, speed), the rotary encoder
+// with its PUSH key, and the battery voltage reader.
 //
 //   Turn the encoder    previous / next page
 //   PUSH  short         page action (next colour on page 1, reset counters on page 5)
-//   PUSH  long          rotate the picture 180 degrees
-//   K0    short         backlight 100% > 50% > 20% > 5%
-//   K0    long          invert colours
+//   PUSH  long          invert colours
 //
 // Every second a status line goes to the USB serial port (115200 baud).
 
 #include <Arduino.h>
-#include <SPI.h>
 #include <Arduino_GFX_Library.h>
 #include "pins.h"
 
@@ -24,9 +21,9 @@ static const char *PANEL_NAME = "ST7789 240x320";
 #error "Build with -DPANEL_ST7789 or -DPANEL_ST7735 (pick an env in platformio.ini)"
 #endif
 
-// The display sits on the same SPI bus as the SD card, through the Arduino SPI class,
-// so the main firmware can share it with SD.h.
-Arduino_DataBus *bus = new Arduino_HWSPI(PIN_TFT_DC, PIN_TFT_CS, PIN_TFT_SCLK, PIN_TFT_MOSI, GFX_NOT_DEFINED, &SPI);
+// The display has its own SPI bus (FSPI); the SD card gets the other one in the main firmware.
+Arduino_DataBus *bus = new Arduino_ESP32SPI(PIN_TFT_DC, PIN_TFT_CS, PIN_TFT_SCLK, PIN_TFT_MOSI,
+                                            GFX_NOT_DEFINED /* MISO */, FSPI);
 
 // RES is tied to 3.3V: with rst = GFX_NOT_DEFINED both drivers send a software reset.
 #if defined(PANEL_ST7735)
@@ -59,8 +56,8 @@ struct Key {
   bool shortEvent = false, longEvent = false;
   uint32_t changedAt = 0, pressedAt = 0, presses = 0;
 };
-Key keys[2] = {{PIN_ENC_PUSH}, {PIN_KEY_K0}};
-enum { PUSH = 0, K0 = 1 };
+Key keys[1] = {{PIN_ENC_PUSH}};
+enum { PUSH = 0 };
 
 void pollKeys() {
   uint32_t now = millis();
@@ -77,11 +74,6 @@ void pollKeys() {
 }
 bool takeShort(int i) { bool e = keys[i].shortEvent; keys[i].shortEvent = false; return e; }
 bool takeLong(int i)  { bool e = keys[i].longEvent;  keys[i].longEvent = false;  return e; }
-
-// ---------------------------------------------------------------- backlight
-static const uint8_t BL_LEVELS[] = {255, 128, 51, 13};
-int blIndex = 0;
-void setBacklight(uint8_t duty) { ledcWrite(PIN_TFT_BL, duty); }
 
 // ---------------------------------------------------------------- battery
 float battVolts = 0;
@@ -134,7 +126,6 @@ void footer(int n) {
 int page = 0;
 int fillIndex = 0;
 bool inverted = false;
-uint8_t rotation = 0;
 uint32_t frames = 0, fpsAt = 0;
 float fps = 0;
 
@@ -221,16 +212,15 @@ void pageInputs() {
   centerText(s, y, 1, RGB565_LIGHTGREY);
   y += 14;
 
-  // Keys
-  const char *names[2] = {"PUSH", "K0"};
-  for (int i = 0; i < 2; i++) {
-    int bw = W / 2 - 12, bx = 6 + i * (W / 2), bh = 8 * s1 + 8;
-    if (keys[i].down) gfx->fillRoundRect(bx, y, bw, bh, 4, RGB565_GREEN);
+  // PUSH key
+  {
+    int bw = W / 2, bx = CX - bw / 2, bh = 8 * s1 + 8;
+    if (keys[PUSH].down) gfx->fillRoundRect(bx, y, bw, bh, 4, RGB565_GREEN);
     else gfx->drawRoundRect(bx, y, bw, bh, 4, RGB565_DARKGREY);
-    snprintf(s, sizeof s, "%s %lu", names[i], (unsigned long)keys[i].presses);
+    snprintf(s, sizeof s, "PUSH %lu", (unsigned long)keys[PUSH].presses);
     gfx->setTextSize(s1);
-    gfx->setTextColor(keys[i].down ? RGB565_BLACK : RGB565_WHITE);
-    gfx->setCursor(bx + 4, y + 4);
+    gfx->setTextColor(keys[PUSH].down ? RGB565_BLACK : RGB565_WHITE);
+    gfx->setCursor(bx + 6, y + 4);
     gfx->print(s);
   }
   y += 8 * s1 + 16;
@@ -243,7 +233,7 @@ void pageInputs() {
   gfx->drawRect(W / 6, y, W * 2 / 3, 8, RGB565_WHITE);
   gfx->fillRect(W / 6 + 2, y + 2, pct * (W * 2 / 3 - 4) / 100, 4, pct < 15 ? RGB565_RED : RGB565_GREEN);
   y += 14;
-  snprintf(s, sizeof s, "adc %d  bl %d%%", battRaw, BL_LEVELS[blIndex] * 100 / 255);
+  snprintf(s, sizeof s, "adc %d", battRaw);
   centerText(s, y, 1, RGB565_LIGHTGREY);
   y += 12;
   snprintf(s, sizeof s, "PSRAM %uK", (unsigned)(ESP.getPsramSize() / 1024));
@@ -297,8 +287,6 @@ void setup() {
   digitalWrite(PIN_SD_CS, HIGH);
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_BATT, ADC_11db);
-  ledcAttach(PIN_TFT_BL, 5000, 8);
-  setBacklight(0);              // dark until the first frame is ready
 
   delay(300);
   Serial.printf("\n=== Music player screen test (%s) ===\n", PANEL_NAME);
@@ -312,9 +300,8 @@ void setup() {
   centerText(PANEL_NAME, CY - 4, 1, RGB565_YELLOW);
   centerText("turn = page", CY + 14, 1, RGB565_LIGHTGREY);
   centerText("PUSH = action", CY + 26, 1, RGB565_LIGHTGREY);
-  centerText("K0 = backlight", CY + 38, 1, RGB565_LIGHTGREY);
+  centerText("hold PUSH = invert", CY + 38, 1, RGB565_LIGHTGREY);
   gfx->flush();
-  setBacklight(BL_LEVELS[0]);
   delay(2000);
   readBattery();
 }
@@ -335,19 +322,10 @@ void loop() {
     if (page == 4) {
       noInterrupts(); encSteps = 0; interrupts();
       lastDetent = 0;
-      keys[0].presses = keys[1].presses = 0;
+      keys[PUSH].presses = 0;
     }
   }
   if (takeLong(PUSH)) {
-    rotation ^= 2;
-    gfx->setRotation(rotation);
-    Serial.printf("Rotation %d\n", rotation);
-  }
-  if (takeShort(K0)) {
-    blIndex = (blIndex + 1) % sizeof(BL_LEVELS);
-    setBacklight(BL_LEVELS[blIndex]);
-  }
-  if (takeLong(K0)) {
     inverted = !inverted;
     panel->invertDisplay(inverted);
     Serial.printf("Inversion toggled (%s)\n", inverted ? "flipped" : "default");
@@ -364,8 +342,8 @@ void loop() {
   }
   if (millis() - logAt > 1000) {
     logAt = millis();
-    Serial.printf("page %d  enc %ld (raw %ld)  PUSH %d  K0 %d  batt %.2f V (%d%%, raw %d)  %.0f fps\n", page + 1,
-                  (long)encDetents(), (long)encSteps, keys[0].down, keys[1].down, battVolts,
+    Serial.printf("page %d  enc %ld (raw %ld)  PUSH %d  batt %.2f V (%d%%, raw %d)  %.0f fps\n", page + 1,
+                  (long)encDetents(), (long)encSteps, keys[PUSH].down, battVolts,
                   battPercent(battVolts), battRaw, fps);
   }
 }
