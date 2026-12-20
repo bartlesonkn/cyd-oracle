@@ -30,21 +30,16 @@ GPIO1 and GPIO2 for K0 and the backlight.
 
 ## Screen test
 
-There are two builds, one per likely display controller:
+The display is an ST7789 240x320 (env `st7789`, the default). An `st7735` env is kept as a fallback.
 
-| Build | Display |
-|---|---|
-| `st7789` | 240x320, usually 2.0" or 2.4" |
-| `st7735` | 128x160, usually 1.8" |
-
-Build and flash: open `screen-test/` in VS Code with the PlatformIO extension and pick the env, or run
-`pio run -e st7789 -t upload` (or `-e st7735`). Serial monitor: `pio device monitor` (115200).
+Build and flash: open `screen-test/` in VS Code with the PlatformIO extension and press Upload, or run
+`pio run -t upload`. Serial monitor: `pio device monitor` (115200).
 Without PlatformIO: flash `firmware.factory.bin` at address 0x0 with the Espressif web flasher
 (https://espressif.github.io/esptool-js/) in Chrome.
 If the board doesn't show up, hold BOOT, tap RESET, release BOOT, then upload again.
 
-Which controller? Try the ST7789 build first. If the screen stays white or shows noise, or the picture
-only fills part of the screen, try the ST7735 build. The page-3 size readout and red frame confirm it.
+If the picture is shifted or the red frame on page 3 misses an edge, the panel needs offsets
+(some ST7789 boards are 240x280 or 170x320).
 
 Controls: turn the encoder to change page. PUSH = page action (long: rotate 180 degrees).
 K0 = backlight level (long: invert colours).
