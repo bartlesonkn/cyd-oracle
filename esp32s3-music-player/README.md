@@ -4,7 +4,7 @@ Two separate PlatformIO firmwares for the same hardware:
 
 | Folder | What it is |
 |---|---|
-| `screen-test/` | Hardware bring-up: display, encoder, battery reader |
+| `screen-test/` | Hardware bring-up: display, encoder, K0 key, battery reader |
 | `player/` | The music player itself (coming next) |
 
 ## Hardware and wiring
@@ -19,7 +19,7 @@ encoder (header `GND VCC SCL SDA RES DC CS BLK A B PUSH K0`), PCM5102 I2S DAC, m
 | TFT | RES, BLK | tied to 3.3 V (software reset, backlight always on) |
 | TFT | VCC / GND | 3.3 V / GND |
 | Encoder | A / B / PUSH | 7 / 8 / 43 (43 is labelled TX) |
-| Key | K0 | not connected |
+| Key | K0 (square button) | 14 (back pad) |
 | SD card (own SPI bus) | SCK / MOSI / MISO / CS | 2 / 1 / 44 / 13 |
 | PCM5102 | BCK / LRCK / DIN | 4 / 5 / 6 (SCK, FMT, FLT, DEMP to GND; XSMT to 3.3 V) |
 | Battery | divider midpoint (+100 nF to GND) | 3 |
@@ -42,6 +42,6 @@ Controls: turn the encoder to change page. PUSH = page action; hold PUSH to inve
 2. **Colour bars**: white, yellow, cyan, green, magenta, red, blue, black, plus a hue strip.
 3. **Edges**: the red frame must touch all four edges with no gap or noise, and the circle must look round.
 4. **Gradients**: smooth red, green, blue and grey ramps.
-5. **Inputs**: encoder position and raw steps, PUSH state with press count, battery voltage,
+5. **Inputs**: encoder position and raw steps, PUSH and K0 states with press counts, battery voltage,
    percentage and raw ADC. PUSH resets the counters.
 6. **Speed**: animation with the frame rate.

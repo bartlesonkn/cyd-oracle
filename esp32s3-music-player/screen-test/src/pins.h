@@ -15,7 +15,7 @@
 #define PIN_ENC_A     7
 #define PIN_ENC_B     8
 #define PIN_ENC_PUSH 43   // labelled TX on the Super Mini
-// K0 is not connected (no free pin).
+#define PIN_KEY_K0   14   // square key, wired to the back pad (to GND, pull-up enabled)
 
 // Battery sense: 10k/10k divider, so the pin sees half the battery voltage
 #define PIN_BATT      3

@@ -1,11 +1,12 @@
 // Screen test for the ESP32-S3 music player hardware.
 //
 // Checks the SPI TFT (colours, edges/offsets, gradients, speed), the rotary encoder
-// with its PUSH key, and the battery voltage reader.
+// with its PUSH key, the K0 key and the battery voltage reader.
 //
 //   Turn the encoder    previous / next page
 //   PUSH  short         page action (next colour on page 1, reset counters on page 5)
 //   PUSH  long          invert colours
+//   K0                  back to page 1 (it will be the Back key in the player)
 //
 // Every second a status line goes to the USB serial port (115200 baud).
 
@@ -56,8 +57,8 @@ struct Key {
   bool shortEvent = false, longEvent = false;
   uint32_t changedAt = 0, pressedAt = 0, presses = 0;
 };
-Key keys[1] = {{PIN_ENC_PUSH}};
-enum { PUSH = 0 };
+Key keys[2] = {{PIN_ENC_PUSH}, {PIN_KEY_K0}};
+enum { PUSH = 0, K0 = 1 };
 
 void pollKeys() {
   uint32_t now = millis();
@@ -190,7 +191,7 @@ void pageGradients() {
   footer(4);
 }
 
-// 5: live inputs, backlight and battery
+// 5: live inputs and battery
 void pageInputs() {
   gfx->fillScreen(RGB565_BLACK);
   uint8_t s1 = big();
@@ -212,15 +213,16 @@ void pageInputs() {
   centerText(s, y, 1, RGB565_LIGHTGREY);
   y += 14;
 
-  // PUSH key
-  {
-    int bw = W / 2, bx = CX - bw / 2, bh = 8 * s1 + 8;
-    if (keys[PUSH].down) gfx->fillRoundRect(bx, y, bw, bh, 4, RGB565_GREEN);
+  // Keys
+  const char *names[2] = {"PUSH", "K0"};
+  for (int i = 0; i < 2; i++) {
+    int bw = W / 2 - 12, bx = 6 + i * (W / 2), bh = 8 * s1 + 8;
+    if (keys[i].down) gfx->fillRoundRect(bx, y, bw, bh, 4, RGB565_GREEN);
     else gfx->drawRoundRect(bx, y, bw, bh, 4, RGB565_DARKGREY);
-    snprintf(s, sizeof s, "PUSH %lu", (unsigned long)keys[PUSH].presses);
+    snprintf(s, sizeof s, "%s %lu", names[i], (unsigned long)keys[i].presses);
     gfx->setTextSize(s1);
-    gfx->setTextColor(keys[PUSH].down ? RGB565_BLACK : RGB565_WHITE);
-    gfx->setCursor(bx + 6, y + 4);
+    gfx->setTextColor(keys[i].down ? RGB565_BLACK : RGB565_WHITE);
+    gfx->setCursor(bx + 4, y + 4);
     gfx->print(s);
   }
   y += 8 * s1 + 16;
@@ -301,6 +303,7 @@ void setup() {
   centerText("turn = page", CY + 14, 1, RGB565_LIGHTGREY);
   centerText("PUSH = action", CY + 26, 1, RGB565_LIGHTGREY);
   centerText("hold PUSH = invert", CY + 38, 1, RGB565_LIGHTGREY);
+  centerText("K0 = back to page 1", CY + 50, 1, RGB565_LIGHTGREY);
   gfx->flush();
   delay(2000);
   readBattery();
@@ -322,9 +325,12 @@ void loop() {
     if (page == 4) {
       noInterrupts(); encSteps = 0; interrupts();
       lastDetent = 0;
-      keys[PUSH].presses = 0;
+      keys[PUSH].presses = keys[K0].presses = 0;
     }
   }
+  // K0 = Back: return to page 1 (on page 5 it only counts, so it can be tested there)
+  if (takeShort(K0) && page != 4) page = 0;
+  takeLong(K0);
   if (takeLong(PUSH)) {
     inverted = !inverted;
     panel->invertDisplay(inverted);
@@ -342,8 +348,8 @@ void loop() {
   }
   if (millis() - logAt > 1000) {
     logAt = millis();
-    Serial.printf("page %d  enc %ld (raw %ld)  PUSH %d  batt %.2f V (%d%%, raw %d)  %.0f fps\n", page + 1,
-                  (long)encDetents(), (long)encSteps, keys[PUSH].down, battVolts,
+    Serial.printf("page %d  enc %ld (raw %ld)  PUSH %d  K0 %d  batt %.2f V (%d%%, raw %d)  %.0f fps\n", page + 1,
+                  (long)encDetents(), (long)encSteps, keys[PUSH].down, keys[K0].down, battVolts,
                   battPercent(battVolts), battRaw, fps);
   }
 }
