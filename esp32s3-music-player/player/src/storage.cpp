@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #include <Preferences.h>
 #include <time.h>
+#include <algorithm>
 
 std::vector<Station> stations;
 std::vector<WifiNet> wifiNets;
@@ -14,6 +15,7 @@ Settings settings;
 static SPIClass sdSPI(HSPI);
 static bool mounted = false;
 static Preferences prefs;
+void loadSavedWifi();
 
 // ---------------------------------------------------------------- SD
 bool sdBegin() {
@@ -125,6 +127,7 @@ void loadConfig() {
     s.name.trim(); s.url.trim();
     if (s.url.startsWith("http")) stations.push_back(s);
   });
+  loadSavedWifi();
   Serial.printf("Config: %u WiFi networks, %u stations, tz %s\n", wifiNets.size(), stations.size(), timeZone.c_str());
 }
 
@@ -156,42 +159,153 @@ void saveSettings() {
 
 // ---------------------------------------------------------------- WiFi
 static volatile bool connecting = false;
+static volatile bool scanning = false;
+static volatile bool lastFailed = false;
 static String wifiMsg = "WiFi off";
+static std::vector<WifiNet> tryList;   // networks the connect task tries
+static const int MAX_SAVED = 6;
+
+// Saved networks live in flash ("wifi" namespace): n = count, s0/p0, s1/p1 ...
+static std::vector<WifiNet> readSaved() {
+  std::vector<WifiNet> v;
+  Preferences p;
+  p.begin("wifi", true);
+  int n = p.getUChar("n", 0);
+  for (int i = 0; i < n && i < MAX_SAVED; i++) {
+    WifiNet w{p.getString(("s" + String(i)).c_str(), ""), p.getString(("p" + String(i)).c_str(), "")};
+    if (w.ssid.length()) v.push_back(w);
+  }
+  p.end();
+  return v;
+}
+
+static void writeSaved(const std::vector<WifiNet> &v) {
+  Preferences p;
+  p.begin("wifi", false);
+  p.clear();
+  int n = min((int)v.size(), MAX_SAVED);
+  p.putUChar("n", n);
+  for (int i = 0; i < n; i++) {
+    p.putString(("s" + String(i)).c_str(), v[i].ssid);
+    p.putString(("p" + String(i)).c_str(), v[i].pass);
+  }
+  p.end();
+}
+
+void loadSavedWifi() {
+  auto saved = readSaved();
+  // saved networks first, then player.txt ones that aren't already in the list
+  std::vector<WifiNet> merged = saved;
+  for (auto &n : wifiNets) {
+    bool dup = false;
+    for (auto &m : merged) dup |= m.ssid == n.ssid;
+    if (!dup) merged.push_back(n);
+  }
+  wifiNets = merged;
+}
+
+bool wifiIsSaved(const String &ssid) {
+  for (auto &n : wifiNets)
+    if (n.ssid == ssid) return true;
+  return false;
+}
+
+void wifiForget(const String &ssid) {
+  auto saved = readSaved();
+  saved.erase(std::remove_if(saved.begin(), saved.end(), [&](const WifiNet &n) { return n.ssid == ssid; }), saved.end());
+  writeSaved(saved);
+  wifiNets.erase(std::remove_if(wifiNets.begin(), wifiNets.end(), [&](const WifiNet &n) { return n.ssid == ssid; }), wifiNets.end());
+  if (WiFi.SSID() == ssid) WiFi.disconnect();
+}
+
+static void rememberNetwork(const WifiNet &net) {
+  auto saved = readSaved();
+  saved.erase(std::remove_if(saved.begin(), saved.end(), [&](const WifiNet &n) { return n.ssid == net.ssid; }), saved.end());
+  saved.insert(saved.begin(), net);
+  writeSaved(saved);
+  loadSavedWifi();
+}
 
 static void wifiTask(void *) {
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);   // modem sleep causes stream dropouts
   bool ok = false;
-  for (auto &n : wifiNets) {
+  bool single = tryList.size() == 1;
+  WifiNet good;
+  for (auto &n : tryList) {
     wifiMsg = "Connecting to " + n.ssid;
     Serial.println(wifiMsg);
     WiFi.begin(n.ssid.c_str(), n.pass.c_str());
     for (int i = 0; i < 60 && WiFi.status() != WL_CONNECTED; i++) vTaskDelay(pdMS_TO_TICKS(250));
-    if (WiFi.status() == WL_CONNECTED) { ok = true; break; }
+    if (WiFi.status() == WL_CONNECTED) { ok = true; good = n; break; }
     WiFi.disconnect();
   }
+  lastFailed = !ok;
+  if (ok && single) rememberNetwork(good);
   if (ok) {
     wifiMsg = "WiFi " + WiFi.SSID();
     Serial.printf("WiFi connected, IP %s\n", WiFi.localIP().toString().c_str());
     configTzTime(timeZone.c_str(), "pool.ntp.org", "time.google.com");
   } else {
-    wifiMsg = wifiNets.empty() ? "No WiFi set in player.txt" : "WiFi failed";
+    wifiMsg = tryList.empty() ? "No WiFi set up" : single ? "Can't join " + tryList[0].ssid : "WiFi failed";
   }
   connecting = false;
   vTaskDelete(nullptr);
 }
 
 void wifiStart() {
-  if (connecting || WiFi.status() == WL_CONNECTED) return;
-  if (wifiNets.empty()) { wifiMsg = "No WiFi set in player.txt"; return; }
+  if (connecting || scanning || WiFi.status() == WL_CONNECTED) return;
+  if (wifiNets.empty()) { wifiMsg = "No WiFi set up"; return; }
+  tryList = wifiNets;
   connecting = true;
   xTaskCreatePinnedToCore(wifiTask, "wifi", 4096, nullptr, 1, nullptr, 0);
 }
 
+void wifiConnectTo(const String &ssid, const String &pass) {
+  if (connecting || scanning) return;
+  WiFi.disconnect();
+  tryList = {WifiNet{ssid, pass}};
+  connecting = true;
+  xTaskCreatePinnedToCore(wifiTask, "wifi", 4096, nullptr, 1, nullptr, 0);
+}
+
+bool wifiLastFailed() { return lastFailed; }
+
+// ---------------- scan
+static std::vector<ScanResult> scanList;
+
+void wifiScanStart() {
+  if (connecting || scanning) return;
+  WiFi.mode(WIFI_STA);
+  if (WiFi.status() != WL_CONNECTED) WiFi.disconnect();
+  scanning = WiFi.scanNetworks(true /* async */) == WIFI_SCAN_RUNNING;
+}
+
+bool wifiScanning() {
+  if (!scanning) return false;
+  int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING) return true;
+  scanList.clear();
+  for (int i = 0; i < n; i++) {
+    String ssid = WiFi.SSID(i);
+    if (!ssid.length()) continue;
+    bool dup = false;
+    for (auto &r : scanList) dup |= r.ssid == ssid;   // one entry per name (strongest first)
+    if (dup) continue;
+    scanList.push_back({ssid, WiFi.RSSI(i), WiFi.encryptionType(i) == WIFI_AUTH_OPEN, wifiIsSaved(ssid)});
+  }
+  std::sort(scanList.begin(), scanList.end(), [](const ScanResult &a, const ScanResult &b) { return a.rssi > b.rssi; });
+  WiFi.scanDelete();
+  scanning = false;
+  return false;
+}
+
+std::vector<ScanResult> wifiScanResults() { return scanList; }
+
 bool wifiConnected() { return WiFi.status() == WL_CONNECTED; }
 bool wifiConnecting() { return connecting; }
 String wifiStatusText() {
-  if (WiFi.status() == WL_CONNECTED) return "WiFi " + WiFi.SSID() + "  " + WiFi.localIP().toString();
+  if (WiFi.status() == WL_CONNECTED) return WiFi.SSID() + "  " + WiFi.localIP().toString();
   return wifiMsg;
 }
 

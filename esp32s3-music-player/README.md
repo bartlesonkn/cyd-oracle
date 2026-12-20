@@ -59,23 +59,32 @@ Format the card as FAT32. On first start the player creates:
 
 | File / folder | What it's for |
 |---|---|
-| `/player.txt` | WiFi networks (`wifi=Name|password`, one per line) and time zone (`tz=`) |
+| `/player.txt` | Time zone (`tz=`) and, optionally, WiFi networks (`wifi=Name|password`) |
 | `/stations.txt` | Radio stations (`Name|URL`, one per line), pre-filled with a few |
 | `/Music/` | Put music here (any folders work, the browser starts at the card root) |
 | `/Recordings/` | Radio recordings, one folder per station |
 
 Plays MP3, M4A/AAC, FLAC, OGG Vorbis, Opus and WAV (16 to 48 kHz). A folder plays as a playlist.
 
+### WiFi
+
+Settings > WiFi lists the networks around you. Pick yours and type the password with the encoder
+(turn to choose a letter, PUSH to type it, K0 to delete, hold PUSH to join). Networks that work are
+saved on the player and rejoined automatically. Hold PUSH on a saved network to forget it.
+
 ### Controls
 
 | Where | Turn | PUSH | Hold PUSH | K0 | Hold K0 |
 |---|---|---|---|---|---|
+| Home | move | open | stop (on the Now Playing card) | | |
 | Lists | move | open / play | | back | home |
 | Now playing (music) | volume | pause / play | next track | menu | previous track |
 | Now playing (radio) | volume | record on / off | next station | menu | previous station |
+| WiFi | move | join | forget saved network | back | |
+| Password keyboard | choose key | type | join | delete | cancel |
 | Settings | move / adjust | change | | back | |
 
-Music keeps playing in the menus. "Stop" on the home menu stops it.
+Music keeps playing in the menus. The bottom of every screen shows what the keys do.
 
 ### Radio recording
 
@@ -95,5 +104,6 @@ HLS (`.m3u8`) stations play but can't be recorded.
 
 ### Settings
 
-Brightness, screen-off timer (any key wakes it), shuffle, repeat, connect WiFi, reload the SD card
-(after editing the text files). Volume, brightness and the last station are remembered.
+WiFi, brightness, screen-off timer (any key wakes it), shuffle, repeat, reload the SD card (after
+editing the text files) and About (battery, SD, IP address). Volume, brightness and the last station
+are remembered.

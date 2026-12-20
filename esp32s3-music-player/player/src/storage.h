@@ -38,8 +38,22 @@ void saveSettings();
 
 bool isAudioFile(const char *name);
 
-// WiFi: connects in the background to the first network from /player.txt that answers.
+// WiFi: connects in the background to the first known network that answers.
+// Known networks = ones saved from the WiFi screen (flash) + wifi= lines in /player.txt.
+struct ScanResult {
+  String ssid;
+  int32_t rssi;
+  bool open;
+  bool known;
+};
 void wifiStart();
+void wifiConnectTo(const String &ssid, const String &pass);   // try one network, save it if it works
+void wifiForget(const String &ssid);
+bool wifiIsSaved(const String &ssid);
+void wifiScanStart();
+bool wifiScanning();
+std::vector<ScanResult> wifiScanResults();
+bool wifiLastFailed();
 bool wifiConnected();
 bool wifiConnecting();
 String wifiStatusText();
