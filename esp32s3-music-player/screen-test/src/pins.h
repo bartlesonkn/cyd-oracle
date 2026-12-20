@@ -10,7 +10,7 @@
 #define PIN_TFT_CS   10
 #define PIN_TFT_DC    9
 // RES is tied to 3.3V: software reset.
-#define PIN_TFT_BL   17   // BLK, PWM brightness (back pad)
+#define PIN_TFT_BL   16   // BLK, PWM brightness (back pad)
 
 // Rotary encoder on the display board (to GND, pull-ups enabled)
 #define PIN_ENC_A     7

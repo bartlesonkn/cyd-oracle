@@ -17,7 +17,7 @@ encoder (header `GND VCC SCL SDA RES DC CS BLK A B PUSH K0`), PCM5102 I2S DAC, m
 |---|---|---|
 | TFT | SCL / SDA / CS / DC | 12 / 11 / 10 / 9 |
 | TFT | RES | tied to 3.3 V (software reset) |
-| TFT | BLK (backlight, PWM) | 17 (back pad) |
+| TFT | BLK (backlight, PWM) | 16 (back pad) |
 | TFT | VCC / GND | 3.3 V / GND |
 | Encoder | A / B / PUSH | 7 / 8 / 43 (43 is labelled TX) |
 | Key | K0 (square button) | 14 (back pad) |
