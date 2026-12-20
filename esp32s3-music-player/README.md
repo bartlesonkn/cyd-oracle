@@ -36,6 +36,7 @@ If the picture is shifted or the red frame on page 3 misses an edge, the panel n
 (some ST7789 boards are 240x280 or 170x320).
 
 Controls: turn the encoder to change page. PUSH = page action; hold PUSH to invert colours.
+K0 = back to page 1 (on page 5 it just counts presses).
 
 1. **Solid fills**: PUSH steps through red, green, blue, white, black. Red showing as blue = colour order
    wrong; white showing black = inversion wrong (hold PUSH).
