@@ -9,7 +9,8 @@
 #define PIN_TFT_MOSI 11   // SDA
 #define PIN_TFT_CS   10
 #define PIN_TFT_DC    9
-// RES and BLK are tied to 3.3V: software reset, backlight always on.
+// RES is tied to 3.3V: software reset.
+#define PIN_TFT_BL   15   // BLK, PWM brightness (back pad)
 
 // Rotary encoder on the display board (to GND, pull-ups enabled)
 #define PIN_ENC_A     7

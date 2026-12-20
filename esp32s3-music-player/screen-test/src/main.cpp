@@ -6,7 +6,8 @@
 //   Turn the encoder    previous / next page
 //   PUSH  short         page action (next colour on page 1, reset counters on page 5)
 //   PUSH  long          invert colours
-//   K0                  back to page 1 (it will be the Back key in the player)
+//   K0    short         back to page 1 (it will be the Back key in the player)
+//   K0    long          backlight 100% > 50% > 20% > 5%
 //
 // Every second a status line goes to the USB serial port (115200 baud).
 
@@ -75,6 +76,11 @@ void pollKeys() {
 }
 bool takeShort(int i) { bool e = keys[i].shortEvent; keys[i].shortEvent = false; return e; }
 bool takeLong(int i)  { bool e = keys[i].longEvent;  keys[i].longEvent = false;  return e; }
+
+// ---------------------------------------------------------------- backlight
+static const uint8_t BL_LEVELS[] = {255, 128, 51, 13};
+int blIndex = 0;
+void setBacklight(uint8_t duty) { ledcWrite(PIN_TFT_BL, duty); }
 
 // ---------------------------------------------------------------- battery
 float battVolts = 0;
@@ -235,7 +241,7 @@ void pageInputs() {
   gfx->drawRect(W / 6, y, W * 2 / 3, 8, RGB565_WHITE);
   gfx->fillRect(W / 6 + 2, y + 2, pct * (W * 2 / 3 - 4) / 100, 4, pct < 15 ? RGB565_RED : RGB565_GREEN);
   y += 14;
-  snprintf(s, sizeof s, "adc %d", battRaw);
+  snprintf(s, sizeof s, "adc %d  bl %d%%", battRaw, BL_LEVELS[blIndex] * 100 / 255);
   centerText(s, y, 1, RGB565_LIGHTGREY);
   y += 12;
   snprintf(s, sizeof s, "PSRAM %uK", (unsigned)(ESP.getPsramSize() / 1024));
@@ -289,6 +295,8 @@ void setup() {
   digitalWrite(PIN_SD_CS, HIGH);
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_BATT, ADC_11db);
+  ledcAttach(PIN_TFT_BL, 5000, 8);
+  setBacklight(0);              // dark until the first frame is ready
 
   delay(300);
   Serial.printf("\n=== Music player screen test (%s) ===\n", PANEL_NAME);
@@ -304,7 +312,9 @@ void setup() {
   centerText("PUSH = action", CY + 26, 1, RGB565_LIGHTGREY);
   centerText("hold PUSH = invert", CY + 38, 1, RGB565_LIGHTGREY);
   centerText("K0 = back to page 1", CY + 50, 1, RGB565_LIGHTGREY);
+  centerText("hold K0 = backlight", CY + 62, 1, RGB565_LIGHTGREY);
   gfx->flush();
+  setBacklight(BL_LEVELS[0]);
   delay(2000);
   readBattery();
 }
@@ -330,7 +340,10 @@ void loop() {
   }
   // K0 = Back: return to page 1 (on page 5 it only counts, so it can be tested there)
   if (takeShort(K0) && page != 4) page = 0;
-  takeLong(K0);
+  if (takeLong(K0)) {
+    blIndex = (blIndex + 1) % sizeof(BL_LEVELS);
+    setBacklight(BL_LEVELS[blIndex]);
+  }
   if (takeLong(PUSH)) {
     inverted = !inverted;
     panel->invertDisplay(inverted);

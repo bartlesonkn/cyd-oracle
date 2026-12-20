@@ -4,7 +4,7 @@ Two separate PlatformIO firmwares for the same hardware:
 
 | Folder | What it is |
 |---|---|
-| `screen-test/` | Hardware bring-up: display, encoder, K0 key, battery reader |
+| `screen-test/` | Hardware bring-up: display, backlight, encoder, K0 key, battery reader |
 | `player/` | The music player itself (coming next) |
 
 ## Hardware and wiring
@@ -16,7 +16,8 @@ encoder (header `GND VCC SCL SDA RES DC CS BLK A B PUSH K0`), PCM5102 I2S DAC, m
 | Part | Signal | GPIO |
 |---|---|---|
 | TFT | SCL / SDA / CS / DC | 12 / 11 / 10 / 9 |
-| TFT | RES, BLK | tied to 3.3 V (software reset, backlight always on) |
+| TFT | RES | tied to 3.3 V (software reset) |
+| TFT | BLK (backlight, PWM) | 15 (back pad) |
 | TFT | VCC / GND | 3.3 V / GND |
 | Encoder | A / B / PUSH | 7 / 8 / 43 (43 is labelled TX) |
 | Key | K0 (square button) | 14 (back pad) |
@@ -36,7 +37,7 @@ If the picture is shifted or the red frame on page 3 misses an edge, the panel n
 (some ST7789 boards are 240x280 or 170x320).
 
 Controls: turn the encoder to change page. PUSH = page action; hold PUSH to invert colours.
-K0 = back to page 1 (on page 5 it just counts presses).
+K0 = back to page 1 (on page 5 it just counts presses); hold K0 to step the backlight 100/50/20/5%.
 
 1. **Solid fills**: PUSH steps through red, green, blue, white, black. Red showing as blue = colour order
    wrong; white showing black = inversion wrong (hold PUSH).
@@ -44,5 +45,5 @@ K0 = back to page 1 (on page 5 it just counts presses).
 3. **Edges**: the red frame must touch all four edges with no gap or noise, and the circle must look round.
 4. **Gradients**: smooth red, green, blue and grey ramps.
 5. **Inputs**: encoder position and raw steps, PUSH and K0 states with press counts, battery voltage,
-   percentage and raw ADC. PUSH resets the counters.
+   percentage and raw ADC, backlight level. PUSH resets the counters.
 6. **Speed**: animation with the frame rate.
