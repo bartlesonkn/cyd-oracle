@@ -23,6 +23,8 @@ struct PlayerState {
   uint8_t volume = 12;      // 0..21
   char error[64] = "";
   uint32_t version = 0;     // bumps on every text change
+  uint8_t spectrum[16] = {};  // live spectrum analyzer, 0..255 per band
+  uint8_t peaks[16] = {};
 };
 
 void playerBegin(uint8_t volume);

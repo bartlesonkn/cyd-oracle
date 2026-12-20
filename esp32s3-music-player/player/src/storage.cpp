@@ -131,6 +131,38 @@ void loadConfig() {
   Serial.printf("Config: %u WiFi networks, %u stations, tz %s\n", wifiNets.size(), stations.size(), timeZone.c_str());
 }
 
+// ---------------------------------------------------------------- favourites
+bool isFavorite(const String &url) {
+  for (auto &s : stations)
+    if (s.url == url) return true;
+  return false;
+}
+
+static bool saveStations() {
+  if (!mounted) return false;
+  File f = SD.open("/stations.txt", FILE_WRITE);
+  if (!f) return false;
+  f.print("# Internet radio stations, one per line:  Name|URL\n"
+          "# Add more from the player (Radio > hold PUSH on a station) or by editing this file.\n");
+  for (auto &s : stations) f.printf("%s|%s\n", s.name.c_str(), s.url.c_str());
+  f.close();
+  return true;
+}
+
+bool addFavorite(const Station &s) {
+  if (isFavorite(s.url)) return true;
+  Station c = s;
+  c.name.replace("|", "/");
+  stations.push_back(c);
+  return saveStations();
+}
+
+bool removeFavorite(const String &url) {
+  for (size_t i = 0; i < stations.size(); i++)
+    if (stations[i].url == url) { stations.erase(stations.begin() + i); break; }
+  return saveStations();
+}
+
 // ---------------------------------------------------------------- settings (flash)
 void loadSettings() {
   prefs.begin("player", true);

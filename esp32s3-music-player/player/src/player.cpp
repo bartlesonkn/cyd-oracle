@@ -68,8 +68,13 @@ static void onAudioInfo(Audio::msg_t m) {
       st.bitrate = atoi(msg);
       unlock();
       break;
-    case Audio::evt_vu:
     case Audio::evt_spectrum:
+      lock();
+      for (int i = 0; i < 16 && i < (int)m.vec1.size(); i++) st.spectrum[i] = m.vec1[i];
+      for (int i = 0; i < 16 && i < (int)m.vec2.size(); i++) st.peaks[i] = m.vec2[i];
+      unlock();
+      break;
+    case Audio::evt_vu:
     case Audio::evt_image:
       break;
     default:
@@ -83,6 +88,8 @@ static void resetTrackInfo() {
   st.title[0] = st.artist[0] = st.album[0] = st.station[0] = st.streamTitle[0] = st.codec[0] = 0;
   st.error[0] = 0;
   st.bitrate = st.sampleRate = st.pos = st.dur = 0;
+  memset(st.spectrum, 0, sizeof st.spectrum);
+  memset(st.peaks, 0, sizeof st.peaks);
   st.paused = false;
 }
 
@@ -197,6 +204,7 @@ void playerBegin(uint8_t volume) {
   audio.setVolumeSteps(21);
   audio.setVolume(volume);
   audio.setConnectionTimeout(5000, 10000);
+  audio.settings.SPECTRUM = true;   // 16-band analyzer for the now playing screen
   st.volume = volume;
   // core 1 next to the UI; the library's own decode task runs on core 0
   xTaskCreatePinnedToCore(playerTask, "player", 8192, nullptr, 3, nullptr, 1);

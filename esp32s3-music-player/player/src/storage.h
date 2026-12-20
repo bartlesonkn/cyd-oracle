@@ -38,6 +38,11 @@ void saveSettings();
 
 bool isAudioFile(const char *name);
 
+// "My stations" = /stations.txt. Adding / removing rewrites the file.
+bool isFavorite(const String &url);
+bool addFavorite(const Station &s);
+bool removeFavorite(const String &url);
+
 // WiFi: connects in the background to the first known network that answers.
 // Known networks = ones saved from the WiFi screen (flash) + wifi= lines in /player.txt.
 struct ScanResult {
