@@ -1,71 +1,87 @@
 // Screen test for the ESP32-S3 music player hardware.
 //
-// Checks the GC9A01 round display (colours, alignment, gradients, text, speed),
-// the three buttons and the battery voltage reader.
+// Checks the SPI TFT (colours, edges/offsets, gradients, speed), the rotary encoder,
+// the PUSH and K0 keys, the backlight and the battery voltage reader.
 //
-//   Button A (GPIO7)   previous page
-//   Button B (GPIO8)   next page
-//   Button C (GPIO43)  short press: page action, long press: invert colours
+//   Turn the encoder    previous / next page
+//   PUSH  short         page action (next colour on page 1, reset counters on page 5)
+//   PUSH  long          rotate the picture 180 degrees
+//   K0    short         backlight 100% > 50% > 20% > 5%
+//   K0    long          invert colours
 //
-// Every page also prints a line on the USB serial port (115200 baud).
+// Every second a status line goes to the USB serial port (115200 baud).
 
 #include <Arduino.h>
+#include <SPI.h>
 #include <Arduino_GFX_Library.h>
 #include "pins.h"
 
-static const int W = 240, H = 240, CX = 120, CY = 120;
+#if defined(PANEL_ST7735)
+static const char *PANEL_NAME = "ST7735 128x160";
+#elif defined(PANEL_ST7789)
+static const char *PANEL_NAME = "ST7789 240x320";
+#else
+#error "Build with -DPANEL_ST7789 or -DPANEL_ST7735 (pick an env in platformio.ini)"
+#endif
 
-Arduino_DataBus *bus = new Arduino_ESP32SPI(PIN_TFT_DC, PIN_TFT_CS, PIN_TFT_SCLK, PIN_TFT_MOSI,
-                                            GFX_NOT_DEFINED /* MISO */, FSPI);
-// RST is tied to 3.3V, so there is no hardware reset. The library leaves the software-reset branch
-// empty, so this subclass sends SWRESET (0x01) before the normal init sequence.
-class GC9A01_SoftReset : public Arduino_GC9A01 {
- public:
-  using Arduino_GC9A01::Arduino_GC9A01;
- protected:
-  void tftInit() override {
-    _bus->beginWrite();
-    _bus->writeCommand(0x01);   // SWRESET
-    _bus->endWrite();
-    delay(150);
-    Arduino_GC9A01::tftInit();
-  }
-};
-// ips = true: GC9A01 panels are IPS and need colour inversion on.
-Arduino_GC9A01 *panel = new GC9A01_SoftReset(bus, GFX_NOT_DEFINED, 0 /* rotation */, true /* ips */);
-// Full-frame canvas (115 KB) so pages draw without flicker; flush() pushes it to the panel.
-Arduino_Canvas *gfx = new Arduino_Canvas(W, H, panel);
+// The display sits on the same SPI bus as the SD card, through the Arduino SPI class,
+// so the main firmware can share it with SD.h.
+Arduino_DataBus *bus = new Arduino_HWSPI(PIN_TFT_DC, PIN_TFT_CS, PIN_TFT_SCLK, PIN_TFT_MOSI, GFX_NOT_DEFINED, &SPI);
 
-// ---------------------------------------------------------------- buttons
-struct Button {
+// RES is tied to 3.3V: with rst = GFX_NOT_DEFINED both drivers send a software reset.
+#if defined(PANEL_ST7735)
+// Common 1.8" 128x160 panel: not IPS, no offsets.
+Arduino_TFT *panel = new Arduino_ST7735(bus, GFX_NOT_DEFINED, 0, false /* ips */, 128, 160, 0, 0, 0, 0, false /* bgr */);
+#else
+// 2.0" 240x320 IPS panels need inversion on.
+Arduino_TFT *panel = new Arduino_ST7789(bus, GFX_NOT_DEFINED, 0, true /* ips */, 240, 320);
+#endif
+Arduino_Canvas *gfx = nullptr;   // full-frame canvas, created in setup()
+int W, H, CX, CY;
+
+// ---------------------------------------------------------------- encoder
+volatile int32_t encSteps = 0;   // quarter steps
+volatile uint8_t encState = 0;
+
+void IRAM_ATTR encISR() {
+  // Gray-code state table: +1 / -1 for valid transitions, 0 for bounce
+  static const int8_t table[16] = {0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0};
+  uint8_t s = (digitalRead(PIN_ENC_A) << 1) | digitalRead(PIN_ENC_B);
+  encState = ((encState << 2) | s) & 0x0F;
+  encSteps += table[encState];
+}
+int32_t encDetents() { return encSteps / 4; }   // most EC11 encoders: 4 steps per click
+
+// ---------------------------------------------------------------- keys
+struct Key {
   uint8_t pin;
-  bool down = false;          // debounced state
-  bool lastRaw = false;
-  uint32_t changedAt = 0;
-  uint32_t pressedAt = 0;
-  bool longFired = false;
-  bool shortEvent = false;    // set on release of a short press
-  bool longEvent = false;     // set once when held 700 ms
-  uint32_t presses = 0;
+  bool down = false, lastRaw = false, longFired = false;
+  bool shortEvent = false, longEvent = false;
+  uint32_t changedAt = 0, pressedAt = 0, presses = 0;
 };
-Button btns[3] = {{PIN_BTN_A}, {PIN_BTN_B}, {PIN_BTN_C}};
-static const char *BTN_NAMES[3] = {"A", "B", "C"};
+Key keys[2] = {{PIN_ENC_PUSH}, {PIN_KEY_K0}};
+enum { PUSH = 0, K0 = 1 };
 
-void pollButtons() {
+void pollKeys() {
   uint32_t now = millis();
-  for (auto &b : btns) {
-    bool raw = digitalRead(b.pin) == LOW;
-    if (raw != b.lastRaw) { b.lastRaw = raw; b.changedAt = now; }
-    if (now - b.changedAt > 25 && raw != b.down) {
-      b.down = raw;
-      if (raw) { b.pressedAt = now; b.longFired = false; b.presses++; }
-      else if (!b.longFired) b.shortEvent = true;
+  for (auto &k : keys) {
+    bool raw = digitalRead(k.pin) == LOW;
+    if (raw != k.lastRaw) { k.lastRaw = raw; k.changedAt = now; }
+    if (now - k.changedAt > 25 && raw != k.down) {
+      k.down = raw;
+      if (raw) { k.pressedAt = now; k.longFired = false; k.presses++; }
+      else if (!k.longFired) k.shortEvent = true;
     }
-    if (b.down && !b.longFired && now - b.pressedAt > 700) { b.longFired = true; b.longEvent = true; }
+    if (k.down && !k.longFired && now - k.pressedAt > 700) { k.longFired = true; k.longEvent = true; }
   }
 }
-bool takeShort(int i) { bool e = btns[i].shortEvent; btns[i].shortEvent = false; return e; }
-bool takeLong(int i)  { bool e = btns[i].longEvent;  btns[i].longEvent = false;  return e; }
+bool takeShort(int i) { bool e = keys[i].shortEvent; keys[i].shortEvent = false; return e; }
+bool takeLong(int i)  { bool e = keys[i].longEvent;  keys[i].longEvent = false;  return e; }
+
+// ---------------------------------------------------------------- backlight
+static const uint8_t BL_LEVELS[] = {255, 128, 51, 13};
+int blIndex = 0;
+void setBacklight(uint8_t duty) { ledcWrite(PIN_TFT_BL, duty); }
 
 // ---------------------------------------------------------------- battery
 float battVolts = 0;
@@ -76,7 +92,7 @@ void readBattery() {
   for (int i = 0; i < 16; i++) { mv += analogReadMilliVolts(PIN_BATT); raw += analogRead(PIN_BATT); }
   battRaw = raw / 16;
   float v = (mv / 16) * BATT_DIVIDER / 1000.0f;
-  battVolts = battVolts == 0 ? v : battVolts * 0.8f + v * 0.2f;   // light smoothing
+  battVolts = battVolts == 0 ? v : battVolts * 0.8f + v * 0.2f;
 }
 
 // Rough single-cell LiPo resting-voltage curve
@@ -91,16 +107,13 @@ int battPercent(float v) {
 }
 
 // ---------------------------------------------------------------- helpers
+uint8_t big() { return W >= 200 ? 2 : 1; }   // text scale for the screen size
+
 void centerText(const char *s, int y, uint8_t size, uint16_t color) {
   gfx->setTextSize(size);
   gfx->setTextColor(color);
   gfx->setCursor(CX - (int)strlen(s) * 3 * size, y);
   gfx->print(s);
-}
-
-void pageTitle(const char *s) {
-  gfx->fillRect(0, 14, W, 22, RGB565_BLACK);
-  centerText(s, 18, 2, RGB565_WHITE);
 }
 
 uint16_t hsv(float h) {   // h 0..360, full saturation and value
@@ -111,116 +124,138 @@ uint16_t hsv(float h) {   // h 0..360, full saturation and value
   return RGB565((uint8_t)(r * 255), (uint8_t)(g * 255), (uint8_t)(b * 255));
 }
 
+void footer(int n) {
+  char s[8];
+  snprintf(s, sizeof s, "%d/6", n);
+  centerText(s, H - 12, 1, RGB565_LIGHTGREY);
+}
+
 // ---------------------------------------------------------------- pages
 int page = 0;
-int fillIndex = 0;         // page 0
+int fillIndex = 0;
 bool inverted = false;
+uint8_t rotation = 0;
 uint32_t frames = 0, fpsAt = 0;
 float fps = 0;
 
-// 0: full-screen solid fills. If RED shows as BLUE, colour order is wrong (RGB/BGR).
-// If WHITE shows black, inversion is wrong (long-press C).
+// 1: solid fills. RED showing as BLUE = colour order wrong. WHITE showing black = inversion wrong.
 void pageFills() {
   static const uint16_t cols[] = {RGB565_RED, RGB565_GREEN, RGB565_BLUE, RGB565_WHITE, RGB565_BLACK};
   static const char *names[] = {"RED", "GREEN", "BLUE", "WHITE", "BLACK"};
   int i = fillIndex % 5;
   gfx->fillScreen(cols[i]);
-  uint16_t ink = (i == 3 || i == 1) ? RGB565_BLACK : RGB565_WHITE;
-  centerText(names[i], 100, 4, ink);
-  centerText("C = next colour", 150, 1, ink);
-  centerText("1/6", 210, 1, ink);
+  uint16_t ink = (i == 1 || i == 3) ? RGB565_BLACK : RGB565_WHITE;
+  centerText(names[i], CY - 16, big() * 2, ink);
+  centerText("PUSH = next colour", CY + 20, 1, ink);
+  footer(1);
 }
 
-// 1: colour wheel + named sectors
-void pageWheel() {
+// 2: colour bars + hue strip
+void pageBars() {
+  static const uint16_t cols[] = {RGB565_WHITE, RGB565_YELLOW, RGB565_CYAN, RGB565_GREEN,
+                                  RGB565_MAGENTA, RGB565_RED, RGB565_BLUE, RGB565_BLACK};
   gfx->fillScreen(RGB565_BLACK);
-  for (int a = 0; a < 360; a += 2) {
-    float r0 = a * DEG_TO_RAD, r1 = (a + 3) * DEG_TO_RAD;
-    gfx->fillTriangle(CX, CY, CX + 119 * cosf(r0), CY + 119 * sinf(r0), CX + 119 * cosf(r1), CY + 119 * sinf(r1),
-                      hsv(a));
-  }
-  gfx->fillCircle(CX, CY, 45, RGB565_WHITE);
-  centerText("WHEEL", 108, 2, RGB565_BLACK);
-  centerText("red at 3 o'clock", 128, 1, RGB565_BLACK);
-  centerText("2/6", 200, 1, RGB565_BLACK);
+  int bh = H * 2 / 3;
+  for (int i = 0; i < 8; i++) gfx->fillRect(i * W / 8, 0, W / 8 + 1, bh, cols[i]);
+  for (int x = 0; x < W; x++) gfx->drawFastVLine(x, bh + 4, H / 8, hsv(x * 359.0f / W));
+  centerText("W Y C G M R B K", bh + H / 8 + 10, 1, RGB565_WHITE);
+  footer(2);
 }
 
-// 2: geometry. The outer ring should sit exactly on the glass edge, evenly all round.
-void pageGeometry() {
+// 3: edges. The red frame must touch all four edges with no gap, garbage or wrap-around.
+// If it doesn't, the panel needs column/row offsets.
+void pageEdges() {
   gfx->fillScreen(RGB565_BLACK);
-  gfx->drawCircle(CX, CY, 119, RGB565_RED);
-  gfx->drawCircle(CX, CY, 118, RGB565_RED);
-  gfx->drawCircle(CX, CY, 110, RGB565_YELLOW);
-  gfx->drawCircle(CX, CY, 80, RGB565_GREEN);
-  gfx->drawCircle(CX, CY, 40, RGB565_CYAN);
-  gfx->drawFastHLine(0, CY, W, RGB565_DARKGREY);
-  gfx->drawFastVLine(CX, 0, H, RGB565_DARKGREY);
-  for (int a = 0; a < 360; a += 30) {
-    float r = a * DEG_TO_RAD;
-    gfx->drawLine(CX + 100 * cosf(r), CY + 100 * sinf(r), CX + 117 * cosf(r), CY + 117 * sinf(r), RGB565_WHITE);
-  }
-  // 1-pixel corner markers of the 240x240 frame (cut off by the round glass, that's expected)
-  gfx->drawPixel(0, 0, RGB565_WHITE);
-  gfx->drawPixel(W - 1, H - 1, RGB565_WHITE);
-  pageTitle("GEOMETRY");
-  centerText("red ring = glass edge", 150, 1, RGB565_WHITE);
-  centerText("3/6", 200, 1, RGB565_WHITE);
+  gfx->drawRect(0, 0, W, H, RGB565_RED);
+  gfx->drawRect(2, 2, W - 4, H - 4, RGB565_GREEN);
+  gfx->drawLine(0, 0, W - 1, H - 1, RGB565_DARKGREY);
+  gfx->drawLine(W - 1, 0, 0, H - 1, RGB565_DARKGREY);
+  gfx->drawCircle(CX, CY, min(W, H) / 2 - 6, RGB565_YELLOW);   // must look round, not oval
+  gfx->setTextSize(1);
+  gfx->setTextColor(RGB565_WHITE);
+  gfx->setCursor(6, 6);            gfx->print("TL");
+  gfx->setCursor(W - 18, 6);       gfx->print("TR");
+  gfx->setCursor(6, H - 14);       gfx->print("BL");
+  gfx->setCursor(W - 18, H - 14);  gfx->print("BR");
+  char s[24];
+  snprintf(s, sizeof s, "%dx%d", W, H);
+  centerText(s, CY - 20, big(), RGB565_WHITE);
+  centerText("red frame on all", CY + 10, 1, RGB565_WHITE);
+  centerText("4 edges?", CY + 22, 1, RGB565_WHITE);
 }
 
-// 3: gradients. Smooth ramps = 16-bit colour working; banding in steps of ~8 is normal for RGB565.
+// 4: gradients. Smooth ramps = 16-bit colour working (fine steps are normal for RGB565).
 void pageGradients() {
   gfx->fillScreen(RGB565_BLACK);
-  pageTitle("GRADIENT");
-  const int x0 = 30, x1 = 210, w = x1 - x0;
+  int x0 = W / 10, w = W - 2 * x0, bh = (H - 50) / 4;
   for (int x = 0; x < w; x++) {
     uint8_t v = x * 255 / (w - 1);
-    gfx->drawFastVLine(x0 + x, 50, 30, RGB565(v, 0, 0));
-    gfx->drawFastVLine(x0 + x, 82, 30, RGB565(0, v, 0));
-    gfx->drawFastVLine(x0 + x, 114, 30, RGB565(0, 0, v));
-    gfx->drawFastVLine(x0 + x, 146, 30, RGB565(v, v, v));
+    gfx->drawFastVLine(x0 + x, 20 + 0 * bh, bh - 2, RGB565(v, 0, 0));
+    gfx->drawFastVLine(x0 + x, 20 + 1 * bh, bh - 2, RGB565(0, v, 0));
+    gfx->drawFastVLine(x0 + x, 20 + 2 * bh, bh - 2, RGB565(0, 0, v));
+    gfx->drawFastVLine(x0 + x, 20 + 3 * bh, bh - 2, RGB565(v, v, v));
   }
-  centerText("R G B grey ramps", 186, 1, RGB565_WHITE);
-  centerText("4/6", 200, 1, RGB565_WHITE);
+  centerText("GRADIENTS", 6, 1, RGB565_WHITE);
+  footer(4);
 }
 
-// 4: live hardware: buttons, battery, memory
-void pageHardware() {
+// 5: live inputs, backlight and battery
+void pageInputs() {
   gfx->fillScreen(RGB565_BLACK);
-  pageTitle("HARDWARE");
-  for (int i = 0; i < 3; i++) {
-    int x = 60 + i * 60, y = 68;
-    if (btns[i].down) gfx->fillCircle(x, y, 18, RGB565_GREEN);
-    else gfx->drawCircle(x, y, 18, RGB565_DARKGREY);
-    gfx->setTextSize(2);
-    gfx->setTextColor(btns[i].down ? RGB565_BLACK : RGB565_WHITE);
-    gfx->setCursor(x - 5, y - 7);
-    gfx->print(BTN_NAMES[i]);
-    char n[8];
-    snprintf(n, sizeof n, "%lu", (unsigned long)btns[i].presses);
-    gfx->setTextSize(1);
-    gfx->setTextColor(RGB565_LIGHTGREY);
-    gfx->setCursor(x - strlen(n) * 3, y + 24);
-    gfx->print(n);
-  }
+  uint8_t s1 = big();
+  int y = 8;
+  centerText("INPUTS", y, s1, RGB565_WHITE);
+  y += 8 * s1 + 8;
+
+  // Encoder: a dot that moves round a ring with each click
+  int r = min(W, H) / 5;
+  int ey = y + r + 4;
+  gfx->drawCircle(CX, ey, r, RGB565_DARKGREY);
+  float a = encDetents() * (2 * PI / 20) - PI / 2;   // 20 clicks per turn
+  gfx->fillCircle(CX + r * cosf(a), ey + r * sinf(a), 4 * s1, RGB565_CYAN);
   char s[40];
+  snprintf(s, sizeof s, "%ld", (long)encDetents());
+  centerText(s, ey - 4 * s1, s1, RGB565_CYAN);
+  y = ey + r + 10;
+  snprintf(s, sizeof s, "raw steps %ld", (long)encSteps);
+  centerText(s, y, 1, RGB565_LIGHTGREY);
+  y += 14;
+
+  // Keys
+  const char *names[2] = {"PUSH", "K0"};
+  for (int i = 0; i < 2; i++) {
+    int bw = W / 2 - 12, bx = 6 + i * (W / 2), bh = 8 * s1 + 8;
+    if (keys[i].down) gfx->fillRoundRect(bx, y, bw, bh, 4, RGB565_GREEN);
+    else gfx->drawRoundRect(bx, y, bw, bh, 4, RGB565_DARKGREY);
+    snprintf(s, sizeof s, "%s %lu", names[i], (unsigned long)keys[i].presses);
+    gfx->setTextSize(s1);
+    gfx->setTextColor(keys[i].down ? RGB565_BLACK : RGB565_WHITE);
+    gfx->setCursor(bx + 4, y + 4);
+    gfx->print(s);
+  }
+  y += 8 * s1 + 16;
+
+  // Battery
   int pct = battPercent(battVolts);
-  snprintf(s, sizeof s, "%.2f V", battVolts);
-  centerText(s, 112, 3, battVolts < 3.5f ? RGB565_RED : RGB565_GREEN);
-  // battery bar
-  gfx->drawRoundRect(70, 142, 100, 16, 3, RGB565_WHITE);
-  gfx->fillRect(170, 146, 4, 8, RGB565_WHITE);
-  gfx->fillRect(72, 144, pct * 96 / 100, 12, pct < 15 ? RGB565_RED : RGB565_GREEN);
-  snprintf(s, sizeof s, "%d%%  raw %d", pct, battRaw);
-  centerText(s, 164, 1, RGB565_WHITE);
-  snprintf(s, sizeof s, "PSRAM %u KB  heap %u KB", ESP.getPsramSize() / 1024, ESP.getFreeHeap() / 1024);
-  centerText(s, 180, 1, RGB565_LIGHTGREY);
-  centerText("5/6", 200, 1, RGB565_WHITE);
+  snprintf(s, sizeof s, "%.2fV %d%%", battVolts, pct);
+  centerText(s, y, s1, battVolts < 3.5f ? RGB565_RED : RGB565_GREEN);
+  y += 8 * s1 + 6;
+  gfx->drawRect(W / 6, y, W * 2 / 3, 8, RGB565_WHITE);
+  gfx->fillRect(W / 6 + 2, y + 2, pct * (W * 2 / 3 - 4) / 100, 4, pct < 15 ? RGB565_RED : RGB565_GREEN);
+  y += 14;
+  snprintf(s, sizeof s, "adc %d  bl %d%%", battRaw, BL_LEVELS[blIndex] * 100 / 255);
+  centerText(s, y, 1, RGB565_LIGHTGREY);
+  y += 12;
+  snprintf(s, sizeof s, "PSRAM %uK", (unsigned)(ESP.getPsramSize() / 1024));
+  centerText(s, y, 1, RGB565_LIGHTGREY);
+  footer(5);
 }
 
-// 5: speed test: bouncing balls over a rotating spoke, frame rate shown
+// 6: speed: bouncing balls + rotating spokes, frame rate shown
 void pageSpeed() {
   static float bx[6], by[6], vx[6], vy[6];
   static bool init = false;
+  int rad = W / 16;
   if (!init) {
     for (int i = 0; i < 6; i++) {
       bx[i] = CX; by[i] = CY;
@@ -233,63 +268,90 @@ void pageSpeed() {
   float t = millis() / 1000.0f;
   for (int k = 0; k < 3; k++) {
     float a = t * 2 + k * 2.094f;
-    gfx->drawLine(CX, CY, CX + 115 * cosf(a), CY + 115 * sinf(a), hsv(fmodf(t * 60 + k * 120, 360)));
+    gfx->drawLine(CX, CY, CX + H * cosf(a), CY + H * sinf(a), hsv(fmodf(t * 60 + k * 120, 360)));
   }
   for (int i = 0; i < 6; i++) {
     bx[i] += vx[i]; by[i] += vy[i];
-    float dx = bx[i] - CX, dy = by[i] - CY, d = sqrtf(dx * dx + dy * dy);
-    if (d > 108) {   // reflect off the round edge
-      float nx = dx / d, ny = dy / d, dot = vx[i] * nx + vy[i] * ny;
-      vx[i] -= 2 * dot * nx; vy[i] -= 2 * dot * ny;
-      bx[i] = CX + nx * 108; by[i] = CY + ny * 108;
-    }
-    gfx->fillCircle(bx[i], by[i], 10, hsv(i * 60));
+    if (bx[i] < rad || bx[i] > W - rad) { vx[i] = -vx[i]; bx[i] = constrain(bx[i], rad, W - rad); }
+    if (by[i] < rad || by[i] > H - rad) { vy[i] = -vy[i]; by[i] = constrain(by[i], rad, H - rad); }
+    gfx->fillCircle(bx[i], by[i], rad, hsv(i * 60));
   }
   char s[16];
   snprintf(s, sizeof s, "%.0f FPS", fps);
-  centerText(s, 30, 2, RGB565_WHITE);
-  centerText("6/6", 200, 1, RGB565_WHITE);
+  centerText(s, 8, big(), RGB565_WHITE);
+  footer(6);
 }
 
 static const int PAGES = 6;
-void (*const drawPage[PAGES])() = {pageFills, pageWheel, pageGeometry, pageGradients, pageHardware, pageSpeed};
+void (*const drawPage[PAGES])() = {pageFills, pageBars, pageEdges, pageGradients, pageInputs, pageSpeed};
 
 // ---------------------------------------------------------------- main
 void setup() {
   Serial.begin(115200);
-  for (auto &b : btns) pinMode(b.pin, INPUT_PULLUP);
-  pinMode(13, OUTPUT);      // keep SD card deselected
-  digitalWrite(13, HIGH);
+  pinMode(PIN_ENC_A, INPUT_PULLUP);
+  pinMode(PIN_ENC_B, INPUT_PULLUP);
+  for (auto &k : keys) pinMode(k.pin, INPUT_PULLUP);
+  attachInterrupt(PIN_ENC_A, encISR, CHANGE);
+  attachInterrupt(PIN_ENC_B, encISR, CHANGE);
+  pinMode(PIN_SD_CS, OUTPUT);   // keep the SD card off the shared bus
+  digitalWrite(PIN_SD_CS, HIGH);
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_BATT, ADC_11db);
+  ledcAttach(PIN_TFT_BL, 5000, 8);
+  setBacklight(0);              // dark until the first frame is ready
 
   delay(300);
-  Serial.println("\n=== Music player screen test ===");
+  Serial.printf("\n=== Music player screen test (%s) ===\n", PANEL_NAME);
   Serial.printf("PSRAM: %u bytes, flash: %u bytes\n", ESP.getPsramSize(), ESP.getFlashChipSize());
 
+  W = panel->width(); H = panel->height(); CX = W / 2; CY = H / 2;
+  gfx = new Arduino_Canvas(W, H, panel);
   if (!gfx->begin(40000000)) Serial.println("Display init failed (canvas allocation?)");
   gfx->fillScreen(RGB565_BLACK);
-  centerText("SCREEN TEST", 100, 2, RGB565_WHITE);
-  centerText("A prev  B next  C action", 130, 1, RGB565_LIGHTGREY);
+  centerText("SCREEN TEST", CY - 30, big(), RGB565_WHITE);
+  centerText(PANEL_NAME, CY - 4, 1, RGB565_YELLOW);
+  centerText("turn = page", CY + 14, 1, RGB565_LIGHTGREY);
+  centerText("PUSH = action", CY + 26, 1, RGB565_LIGHTGREY);
+  centerText("K0 = backlight", CY + 38, 1, RGB565_LIGHTGREY);
   gfx->flush();
-  delay(1500);
+  setBacklight(BL_LEVELS[0]);
+  delay(2000);
   readBattery();
 }
 
 void loop() {
-  pollButtons();
+  pollKeys();
   static uint32_t battAt = 0, logAt = 0;
+  static int32_t lastDetent = 0;
   if (millis() - battAt > 250) { battAt = millis(); readBattery(); }
 
-  if (takeShort(0)) page = (page + PAGES - 1) % PAGES;
-  if (takeShort(1)) page = (page + 1) % PAGES;
-  if (takeShort(2) && page == 0) fillIndex++;
-  if (takeLong(2)) {
+  int32_t d = encDetents();
+  if (d != lastDetent) {
+    page = ((page + (d - lastDetent)) % PAGES + PAGES) % PAGES;
+    lastDetent = d;
+  }
+  if (takeShort(PUSH)) {
+    if (page == 0) fillIndex++;
+    if (page == 4) {
+      noInterrupts(); encSteps = 0; interrupts();
+      lastDetent = 0;
+      keys[0].presses = keys[1].presses = 0;
+    }
+  }
+  if (takeLong(PUSH)) {
+    rotation ^= 2;
+    gfx->setRotation(rotation);
+    Serial.printf("Rotation %d\n", rotation);
+  }
+  if (takeShort(K0)) {
+    blIndex = (blIndex + 1) % sizeof(BL_LEVELS);
+    setBacklight(BL_LEVELS[blIndex]);
+  }
+  if (takeLong(K0)) {
     inverted = !inverted;
     panel->invertDisplay(inverted);
     Serial.printf("Inversion toggled (%s)\n", inverted ? "flipped" : "default");
   }
-  takeLong(0); takeLong(1);
 
   drawPage[page]();
   gfx->flush();
@@ -302,7 +364,8 @@ void loop() {
   }
   if (millis() - logAt > 1000) {
     logAt = millis();
-    Serial.printf("page %d  btn A%d B%d C%d  batt %.2f V (%d%%, raw %d)  %.0f fps\n", page + 1, btns[0].down,
-                  btns[1].down, btns[2].down, battVolts, battPercent(battVolts), battRaw, fps);
+    Serial.printf("page %d  enc %ld (raw %ld)  PUSH %d  K0 %d  batt %.2f V (%d%%, raw %d)  %.0f fps\n", page + 1,
+                  (long)encDetents(), (long)encSteps, keys[0].down, keys[1].down, battVolts,
+                  battPercent(battVolts), battRaw, fps);
   }
 }
