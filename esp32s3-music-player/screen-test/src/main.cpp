@@ -32,8 +32,8 @@ Arduino_DataBus *bus = new Arduino_ESP32SPI(PIN_TFT_DC, PIN_TFT_CS, PIN_TFT_SCLK
 // Common 1.8" 128x160 panel: not IPS, no offsets.
 Arduino_TFT *panel = new Arduino_ST7735(bus, GFX_NOT_DEFINED, 0, false /* ips */, 128, 160, 0, 0, 0, 0, false /* bgr */);
 #else
-// 2.0" 240x320 IPS panels need inversion on.
-Arduino_TFT *panel = new Arduino_ST7789(bus, GFX_NOT_DEFINED, 0, true /* ips */, 240, 320);
+// This 2.4" 240x320 panel shows correct colours with inversion off (ips = false), checked on hardware.
+Arduino_TFT *panel = new Arduino_ST7789(bus, GFX_NOT_DEFINED, 0, false /* ips */, 240, 320);
 #endif
 Arduino_Canvas *gfx = nullptr;   // full-frame canvas, created in setup()
 int W, H, CX, CY;
