@@ -5,7 +5,7 @@ Two separate PlatformIO firmwares for the same hardware:
 | Folder | What it is |
 |---|---|
 | `screen-test/` | Hardware bring-up: display, backlight, encoder, K0 key, battery reader |
-| `player/` | The music player itself (coming next) |
+| `player/` | The music player: SD music, internet radio, radio recording |
 
 ## Hardware and wiring
 
@@ -47,3 +47,53 @@ K0 = back to page 1 (on page 5 it just counts presses); hold K0 to step the back
 5. **Inputs**: encoder position and raw steps, PUSH and K0 states with press counts, battery voltage,
    percentage and raw ADC, backlight level. PUSH resets the counters.
 6. **Speed**: animation with the frame rate.
+
+## Music player
+
+Build and flash: open `player/` in PlatformIO and press Upload (`pio run -t upload`), or flash
+`firmware.factory.bin` at 0x0 with the web flasher. The first build downloads the audio library.
+
+### SD card
+
+Format the card as FAT32. On first start the player creates:
+
+| File / folder | What it's for |
+|---|---|
+| `/player.txt` | WiFi networks (`wifi=Name|password`, one per line) and time zone (`tz=`) |
+| `/stations.txt` | Radio stations (`Name|URL`, one per line), pre-filled with a few |
+| `/Music/` | Put music here (any folders work, the browser starts at the card root) |
+| `/Recordings/` | Radio recordings, one folder per station |
+
+Plays MP3, M4A/AAC, FLAC, OGG Vorbis, Opus and WAV (16 to 48 kHz). A folder plays as a playlist.
+
+### Controls
+
+| Where | Turn | PUSH | Hold PUSH | K0 | Hold K0 |
+|---|---|---|---|---|---|
+| Lists | move | open / play | | back | home |
+| Now playing (music) | volume | pause / play | next track | menu | previous track |
+| Now playing (radio) | volume | record on / off | next station | menu | previous station |
+| Settings | move / adjust | change | | back | |
+
+Music keeps playing in the menus. "Stop" on the home menu stops it.
+
+### Radio recording
+
+Press PUSH on the radio screen to record. The player opens a second connection to the station and
+saves the stream as it arrives (no re-encoding). Each time the station announces a new song, a new
+file starts, named after the track:
+
+```
+/Recordings/SomaFM Groove Salad/2026-12-20 2105 Artist - Title.mp3
+```
+
+MP3 and AAC files get an ID3v2.4 tag with the title, artist, station (as album), genre, date and
+the stream URL. Every track is also listed in `/Recordings/<station>/tracklist.txt`. The first and
+last file of a session are partial songs. Recording stops by itself if the stream drops, the card
+fills up or the battery falls below 3.3 V. Dates need WiFi time; without it files are numbered.
+HLS (`.m3u8`) stations play but can't be recorded.
+
+### Settings
+
+Brightness, screen-off timer (any key wakes it), shuffle, repeat, connect WiFi, reload the SD card
+(after editing the text files). Volume, brightness and the last station are remembered.
