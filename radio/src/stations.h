@@ -16,12 +16,14 @@ static const BuiltinStation BUILTIN[] = {
     {"DEF CON Radio", "Music for hacking", "http://ice1.somafm.com/defcon-128-mp3"},
     {"Sonic Universe", "Modern jazz", "http://ice1.somafm.com/sonicuniverse-128-mp3"},
     {"Radio Paradise", "Eclectic rock mix", "http://stream.radioparadise.com/mp3-128"},
-    {"KEXP Seattle", "Indie and alternative", "http://live-mp3-128.kexp.org/"},
+    {"Radio Swiss Pop", "Easy pop hits", "http://stream.srg-ssr.ch/m/rsp/mp3_128"},
+    {"WWOZ New Orleans", "Jazz, blues, funk", "http://wwoz-sc.streamguys1.com/wwoz-hi.mp3"},
     {"WFMU", "Freeform, New Jersey", "http://stream0.wfmu.org/freeform-128k"},
     {"FIP Paris", "Jazz, chanson, world", "http://icecast.radiofrance.fr/fip-midfi.mp3"},
-    {"Swiss Jazz", "Jazz and swing", "http://stream.srg-ssr.ch/m/rsj/mp3_128"},
+    {"Radio Swiss Jazz", "Jazz and swing", "http://stream.srg-ssr.ch/m/rsj/mp3_128"},
     {"Swiss Classic", "Classical", "http://stream.srg-ssr.ch/m/rsc_de/mp3_128"},
-    {"WNYC New York", "Public radio talk", "http://fm939.wnyc.org/wnycfm"},
+    {"NPR", "News and talk", "http://npr-ice.streamguys1.com/live.mp3"},
+    {"Beat Blender", "Deep house", "http://ice1.somafm.com/beatblender-128-mp3"},
     {"BBC World Service", "World news", "http://stream.live.vc.bbcmedia.co.uk/bbc_world_service"},
 };
 static const int BUILTIN_COUNT = sizeof(BUILTIN) / sizeof(BUILTIN[0]);
