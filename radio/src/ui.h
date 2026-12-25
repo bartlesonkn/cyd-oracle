@@ -6,8 +6,8 @@
 #define C_CREAM  0xFF16   // dial face, main text
 #define C_INK    0x3123   // print on the dial face
 #define C_AMBER  0xFDA0
-#define C_BROWN  0x5A04   // button outlines, unlit parts
-#define C_PANEL  0x2102   // button faces
+#define C_BROWN  0x8B06   // outlines, unlit parts
+#define C_PANEL  0x0000   // button faces: dark shades look washed out on the real panel
 #define C_DIM    0x9470
 #define C_RED    0xE964
 #define C_GREEN  0x5E8B

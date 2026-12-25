@@ -44,6 +44,7 @@ int listScreen(const String &title, const String *items, int n, int selected) {
       bool sel = i == selected;
       uint16_t face = sel ? C_AMBER : C_PANEL;
       tft.fillRect(4, y0 + r * rh, 312, rh - 3, face);
+      if (!sel) tft.drawRect(4, y0 + r * rh, 312, rh - 3, C_BROWN);
       text(s, 12, y0 + r * rh + 5, sel ? C_BG : C_CREAM, 2, face);
     }
     if (pages > 1) {

@@ -7,10 +7,11 @@
 #include "ring.h"
 #include <driver/dac.h>
 #include <driver/i2s.h>
+#include <esp_freertos_hooks.h>
 
 static const i2s_port_t PORT = I2S_NUM_0;   // the only one wired to the internal DAC
 static const size_t RING_BYTES = 65536;     // about 4 s at 128 kbit/s
-static const int DMA_BUFS = 8, DMA_FRAMES = 1024;
+static const int DMA_BUFS = 8, DMA_FRAMES = 1023;   // 4092 bytes, the DMA limit
 
 static Ring ring;
 static Dsp dsp;
@@ -47,7 +48,23 @@ static void send(uint16_t *end) {
   i2s_write(PORT, outBuf, (end - outBuf) * 2, &done, portMAX_DELAY);
 }
 
+// The amplifier also picks up ripple on the board's supply. Waking up for every DMA buffer
+// to write silence was audible as a 172 Hz buzz, so when nothing plays, the DAC is held at
+// its middle level and the whole audio path sleeps.
+static bool parked = false;
+static int quiet = 0;                       // samples of silence sent since the last sound
+
+static void unpark() {
+  quiet = 0;
+  if (!parked) return;
+  i2s_start(PORT);                          // its buffers still hold the middle level
+  delay(2);
+  dac_i2s_enable();
+  parked = false;
+}
+
 static void sendPcm(const int16_t *pcm, int frames, int channels) {
+  unpark();
   dsp.setGain(gainReq);
   while (frames > 0) {
     int n = min(frames, 64);
@@ -59,15 +76,23 @@ static void sendPcm(const int16_t *pcm, int frames, int channels) {
   level = max(level.load(), dsp.takePeak());
 }
 
-static void sendSilence(int frames) {
-  while (frames > 0) {
-    int n = min(frames, 64);
-    uint16_t *o = outBuf;
-    for (int i = 0; i < n; i++) o = dsp.pushSilence(o);
-    send(o);
-    frames -= n;
-  }
+static void idle() {
+  if (parked) { delay(5); return; }
+  uint16_t *o = outBuf;
+  for (int i = 0; i < 64; i++) o = dsp.pushSilence(o);
+  send(o);
+  quiet += 64;
+  // Long enough to glide to the middle and then fill every DMA buffer with it.
+  if (quiet < 2600 + DMA_BUFS * DMA_FRAMES / dsp.oversample()) return;
+  dac_output_voltage(DAC_CHANNEL_2, 128);
+  dac_i2s_disable();
+  i2s_stop(PORT);
+  parked = true;
 }
+
+// Keeps the processor from napping between jobs. Its current then stays steady, instead of
+// pulsing in time with the audio work, which the amplifier would turn into a buzz.
+static bool stayAwake() { return false; }
 
 static void playTone(int kind, uint32_t &pos) {
   static float phase = 0;
@@ -120,7 +145,7 @@ static void audioTask(void *) {
     int t = toneSel;
     if (t != lastTone) { lastTone = t; tonePos = 0; }
     if (t != TONE_NONE) { playTone(t, tonePos); continue; }
-    if (!streaming) { sendSilence(256); continue; }
+    if (!streaming) { idle(); continue; }
 
     if (filling) {
       // Start once about 1.5 s of sound is waiting (the bitrate is unknown on first fill).
@@ -129,7 +154,7 @@ static void audioTask(void *) {
       lock();
       info.bufferPct = min(100, (int)(have * 100 / need));
       unlock();
-      if (have < need) { sendSilence(256); continue; }
+      if (have < need) { idle(); continue; }
       filling = false;
     }
     int frames = mp3.decode(ring, pcm);
@@ -283,6 +308,8 @@ bool playerBegin() {
   i2s_set_dac_mode(I2S_DAC_CHANNEL_LEFT_EN);
   dac_output_disable(DAC_CHANNEL_1);
   setRate(44100);
+  esp_register_freertos_idle_hook_for_cpu(stayAwake, 0);
+  esp_register_freertos_idle_hook_for_cpu(stayAwake, 1);
   // Audio outranks the screen on core 1; the network shares core 0 with WiFi.
   return xTaskCreatePinnedToCore(audioTask, "audio", 8192, nullptr, 5, nullptr, 1) == pdPASS &&
          xTaskCreatePinnedToCore(netTask, "net", 8192, nullptr, 2, nullptr, 0) == pdPASS;
