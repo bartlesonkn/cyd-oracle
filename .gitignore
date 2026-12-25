@@ -1,3 +1,5 @@
 .pio/
 sim/simbin
 sim/out*/
+__pycache__/
+*.vox

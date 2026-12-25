@@ -11,6 +11,7 @@
 #include "tarot.h"
 #include "moon.h"
 #include "sky.h"
+#include "voice.h"
 #include "cities.h"
 
 static int daysInMonth(int y, int m) {
@@ -423,6 +424,7 @@ void setup() {
   loadStyle();
   loadProfile();
   oracleBegin();
+  voiceBegin();
 
 #if HAS_TOUCH
   if (!touchCalibrated() || touchHeldAtBoot()) runTouchCalibration();
@@ -462,7 +464,13 @@ void loop() {
   char buf[96];
   snprintf(buf, sizeof(buf), GREET[random(4)], ("^" + whoName() + "^").c_str());
   static const char *const MENU[] = {"CHART", "TODAY", "TAROT", "SKY", "MOON", "MORE"};
-  int c = ask(buf, MENU, 6);
+  // He greets each person aloud once, then again only after a few quiet minutes.
+  static String greeted;
+  static uint32_t greetedAt = 0;
+  bool aloud = greeted != whoName() || millis() - greetedAt > 300000;
+  greeted = whoName();
+  greetedAt = millis();
+  int c = ask(buf, MENU, 6, aloud);
 
   Chart natal, now;
   natalChart(natal);
@@ -507,8 +515,12 @@ void loop() {
     transitChart(now);
     showMoon(now);
   } else {
-    static const char *const more[] = {"SWITCH PERSON", "EMAIL CHART + READING", "ORACLE STYLE", "SETUP", "BACK"};
-    int m = menuList("MORE", more, 5);
+    static const char *const more[] = {"SWITCH PERSON", "EMAIL CHART + READING", "ORACLE STYLE", "SETUP",
+#if HAS_VOICE
+                                       "VOICE",
+#endif
+                                       "BACK"};
+    int m = menuList("MORE", more, sizeof(more) / sizeof(more[0]));
     if (m == 0) {
       int slot;
       if (pickPerson("Who seeks the Oracle?", true, true, slot)) {
@@ -524,5 +536,8 @@ void loop() {
       emailReading(natal, ok ? now : natal, ok);
     } else if (m == 2) styleScreen();
     else if (m == 3) setupMenu();
+#if HAS_VOICE
+    else if (m == 4) voiceScreen();
+#endif
   }
 }

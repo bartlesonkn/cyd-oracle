@@ -46,13 +46,15 @@ void faceTick();                     // animate the face (call often)
 void setMood(Mood m);
 void faceLook(int dx, int dy);       // force a gaze direction (-1..1 each)
 
-// Speak text in the dialog box, page by page. Tap = next page,
-// long-press = skip to the end. '^' toggles gold highlight, '\n' = new line,
+// Speak text in the dialog box, page by page, aloud if the recordings are there (voice.h).
+// Tap = next page, long-press = skip to the end. '^' toggles gold highlight, '\n' = new line,
 // '|' forces a new page.
 void speak(const String &text);
 
 // Type a short prompt (max ~2 lines) and offer up to 4 buttons in the dialog.
-int ask(const String &prompt, const char *const *options, int n);
+int ask(const String &prompt, const char *const *options, int n, bool aloud = true);
+
+void voiceScreen();   // sound on/off, volume, and what to do if the recordings are missing
 
 // Full-screen list menu (up to 6 entries). Returns chosen index.
 int menuList(const char *title, const char *const *options, int n);
