@@ -2,13 +2,17 @@
 #include "hw.h"
 #ifndef BOARD_SUPERMINI_S3
 #include "config.h"
-#include <SPI.h>
-#include <XPT2046_Touchscreen.h>
 #include <Preferences.h>
+#ifdef ESP32
+#include "xpt2046_soft.h"
+#else
+#include <XPT2046_Touchscreen.h>   // the simulator's stand-in
+#endif
 
 TFT_eSPI tft;
-static SPIClass touchSpi(VSPI);
-static XPT2046_Touchscreen ts(TOUCH_CS, TOUCH_IRQ);
+#ifdef ESP32
+static SoftTouch ts(TOUCH_CLK, TOUCH_MISO, TOUCH_MOSI, TOUCH_CS, TOUCH_IRQ);
+#endif
 
 // Touch calibration: raw ADC values at landscape screen x=0 / x=319 and
 // y=0 / y=239. "swap" means the panel's raw X axis runs along screen Y
@@ -42,9 +46,9 @@ void hwBegin() {
   setLandscape();
   tft.fillScreen(TFT_BLACK);
 
-  touchSpi.begin(TOUCH_CLK, TOUCH_MISO, TOUCH_MOSI, TOUCH_CS);
-  ts.begin(touchSpi);
-  ts.setRotation(ROT_LANDSCAPE);
+#ifdef ESP32
+  ts.begin();
+#endif
   loadCal();
 }
 
@@ -54,11 +58,15 @@ bool isPortrait() { return portrait; }
 bool touchCalibrated() { return calibrated; }
 
 static bool rawTouch(int &rx, int &ry) {
-  if (!ts.touched()) return false;
-  TS_Point p = ts.getPoint();
-  if (p.z < 250) return false;
+#ifdef ESP32
+  int z;
+  return ts.read(rx, ry, z);
+#else
+  if (!simTouched()) return false;
+  TS_Point p = simPoint();
   rx = p.x; ry = p.y;
   return true;
+#endif
 }
 
 static void mapRaw(int rx, int ry, int &lx, int &ly) {

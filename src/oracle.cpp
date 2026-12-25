@@ -1,5 +1,8 @@
 #include "oracle.h"
 #include "hw.h"
+#include "speech.h"
+#include "store.h"
+#include "voice.h"
 #include <math.h>
 #include <Preferences.h>
 
@@ -409,6 +412,13 @@ void faceTick() {
     else open *= fabsf(1 - 2 * t);
   }
 
+  // While he speaks aloud the mouth follows the loudness of the recording.
+  if (voiceBusy()) {
+    float want = constrain(voiceLevel() * 1.7f, 0.0f, 1.0f);
+    mouthOpen += (want - mouthOpen) * 0.7f;
+    talking = true;
+  }
+
   updatePalette(now);
   fbClear();
   drawEye(52, 28, open, true);
@@ -537,9 +547,41 @@ static void drawMore(bool on) {
   tft.fillTriangle(x, y, x + 10, y, x + 5, y + 6, c);
 }
 
+// Speaks along with the typing: starts each sentence's recording when its first letter
+// appears and spreads the letters over its length.
+class Narrator {
+  const String &text;
+  std::vector<Sentence> sentences;
+  size_t next = 0;           // sentence to say next
+  int seen = 0;              // visible characters typed so far
+  int endsAt = 0;            // where the sentence being said ends
+  uint32_t startAt = 0, lengthMs = 0;
+  int startSeen = 0;
+ public:
+  bool spoke = false;        // something was said since the last clear
+  explicit Narrator(const String &t) : text(t) { if (voiceOn()) splitSentences(t, sentences); }
+
+  // A new sentence is due, so what came before should be finished first.
+  bool due() const { return next < sentences.size() && seen >= sentences[next].at; }
+  void say() {
+    const Sentence &s = sentences[next++];
+    lengthMs = voiceSay(text.substring(s.from, s.to), profile.name);
+    startAt = millis(); startSeen = seen; endsAt = s.at + s.len;
+    if (lengthMs) spoke = true;
+  }
+  void typed() { seen++; }
+  bool midSentence() const { return lengthMs && seen < endsAt; }
+  // When the letter just typed should be followed by the next one; 0 if nothing is being said.
+  uint32_t nextAt() const {
+    if (!lengthMs || seen > endsAt) return 0;
+    return startAt + (uint64_t)lengthMs * 9 / 10 * (seen - startSeen) / max(1, endsAt - startSeen);
+  }
+};
+
 void speak(const String &text) {
   static String lines[160];
   int n = wrapText(text, lines, 160);
+  Narrator voice(text);
   flushTouch();
   bool skipAll = false;
   int i = 0;
@@ -549,8 +591,14 @@ void speak(const String &text) {
     int row = 0;
     bool gold = false;
     bool fast = false;
+    voice.spoke = voice.midSentence();
     tft.setTextFont(1);
     tft.setTextSize(2);
+    auto wait = [&]() {
+      faceTick();
+      int tx, ty; uint32_t hold;
+      if (pollTap(tx, ty, &hold)) { fast = true; if (hold > 700) skipAll = true; }
+    };
     while (i < n && row < LINES_PER_PAGE) {
       if (lines[i] == "\f") { i++; if (row > 0) break; else continue; }
       String ln = lines[i++];
@@ -559,53 +607,61 @@ void speak(const String &text) {
       for (unsigned k = 0; k < ln.length(); k++) {
         char c = ln[k];
         if (c == '^') { gold = !gold; continue; }
+        if (speechVisible(c) && voice.due()) {
+          while (voiceBusy() && !fast) wait();
+          if (!skipAll) voice.say();
+        }
+        tft.setTextFont(1);
+        tft.setTextSize(2);
         tft.setTextColor(gold ? COL_GOLD : COL_TEXT, TFT_BLACK);
         tft.setCursor(TEXT_X + col * 12, TEXT_Y + row * LINE_H);
         tft.print(c);
         col++;
+        if (speechVisible(c)) voice.typed();
         if (!fast) {
-          talking = true;
-          bool vowel = strchr("AEIOUYaeiouy", c) != nullptr;
-          if (c == ' ' || c == '.' || c == ',') mouthOpen = 0.05f;
-          else mouthOpen = vowel ? 0.6f + random(40) / 100.0f : 0.2f + random(30) / 100.0f;
-          static const uint8_t CHAR_MS[SPEED_COUNT] = {50, 28, 12};
-          uint32_t until = millis() + (c == '.' || c == ',' ? 120 : CHAR_MS[style.speed % SPEED_COUNT]);
-          while (millis() < until) {
-            faceTick();
-            int tx, ty; uint32_t hold;
-            if (pollTap(tx, ty, &hold)) { fast = true; if (hold > 700) skipAll = true; }
+          uint32_t until = voice.nextAt();
+          if (!until) {
+            talking = true;
+            bool vowel = strchr("AEIOUYaeiouy", c) != nullptr;
+            if (c == ' ' || c == '.' || c == ',') mouthOpen = 0.05f;
+            else mouthOpen = vowel ? 0.6f + random(40) / 100.0f : 0.2f + random(30) / 100.0f;
+            static const uint8_t CHAR_MS[SPEED_COUNT] = {50, 28, 12};
+            until = millis() + (c == '.' || c == ',' ? 120 : CHAR_MS[style.speed % SPEED_COUNT]);
           }
+          while ((int32_t)(until - millis()) > 0 && !fast) wait();
         }
       }
       row++;
     }
     talking = false; mouthOpen = 0;
     if (skipAll) break;
-    if (i >= n) {
-      // Last page: wait for a tap to dismiss.
-      int tx, ty; uint32_t t0 = millis();
-      while (true) {
-        drawMore(((millis() - t0) / 400) % 2 == 0);
-        if (idleUntilTap(tx, ty)) break;
-      }
-      break;
-    }
-    int tx, ty; uint32_t hold = 0; uint32_t t0 = millis();
+    bool last = i >= n;
+    // A sentence that runs on to the next page takes the page with it.
+    if (!last && !fast && voice.midSentence()) continue;
+    // Wait for a tap. When he reads aloud, the pages turn by themselves, except the last
+    // one and any page that was tapped to show at once.
+    int tx, ty; uint32_t hold = 0, t0 = millis(), quietAt = t0;
     while (true) {
+      if (voiceBusy()) quietAt = millis();
+      else { talking = false; mouthOpen = 0; }
       drawMore(((millis() - t0) / 400) % 2 == 0);
       if (idleUntilTap(tx, ty, &hold)) break;
+      if (!last && !fast && voice.spoke && millis() - quietAt > 600) break;
     }
+    voiceStop();
     if (hold > 700) skipAll = true;
   }
+  voiceStop();
   talking = false; mouthOpen = 0;
   dialogBox();
 }
 
-int ask(const String &prompt, const char *const *options, int n) {
+int ask(const String &prompt, const char *const *options, int n, bool aloud) {
   String lines[4];
   int nl = wrapText(prompt, lines, n > 4 ? 1 : 2);
   dialogBox();
   flushTouch();
+  if (aloud) voiceSayAll(prompt, profile.name);
   tft.setTextFont(1); tft.setTextSize(2);
   bool gold = false;
   for (int r = 0; r < nl; r++) {
@@ -619,7 +675,7 @@ int ask(const String &prompt, const char *const *options, int n) {
       tft.print(c);
       col++;
       talking = true;
-      mouthOpen = strchr("AEIOUYaeiouy", c) ? 0.8f : (c == ' ' ? 0.05f : 0.3f);
+      if (!voiceBusy()) mouthOpen = strchr("AEIOUYaeiouy", c) ? 0.8f : (c == ' ' ? 0.05f : 0.3f);
       uint32_t until = millis() + 22;
       while (millis() < until) faceTick();
     }
@@ -637,10 +693,13 @@ int ask(const String &prompt, const char *const *options, int n) {
   for (int k = 0; k < n; k++) button8(bx(k), byk(k), bw, bh, options[k]);
   while (true) {
     int x, y;
+    if (!voiceBusy()) { talking = false; mouthOpen = 0; }
     if (idleUntilTap(x, y)) {
       for (int k = 0; k < n; k++) {
         if (x >= bx(k) && x < bx(k) + bw && y >= byk(k) - 2 && y < byk(k) + bh + 2) {
           button8(bx(k), byk(k), bw, bh, options[k], true);
+          voiceStop();
+          talking = false; mouthOpen = 0;
           delay(120);
           return k;
         }
@@ -886,4 +945,60 @@ void styleScreen() {
     if (cat == 5) { tft.fillRect(0, BOX_Y, 320, BOX_H, TFT_BLACK); }
     drawStyleControls(cat);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Voice screen
+// ---------------------------------------------------------------------------
+void voiceScreen() {
+  if (voiceState() != VOICE_READY) voiceBegin();    // the card may have been put in since
+  setLandscape();
+  tft.fillScreen(TFT_BLACK);
+  text8c("VOICE", 160, 8, COL_GOLD, 2);
+  static const char *const PROBLEM[] = {"", "No SD card found", "No oracle.vox on the SD card",
+                                        "oracle.vox is damaged: copy it again", "No memory for sound"};
+  VoiceState st = voiceState();
+  keepCase = true;
+  if (st == VOICE_READY) text8c(voiceName(), 160, 36, COL_DIMTEXT, 1);
+  else {
+    text8c(PROBLEM[st], 160, 60, COL_TEXT, strlen(PROBLEM[st]) > 25 ? 1 : 2);
+    text8c("Copy oracle.vox to a FAT32 card and put it in the slot.", 160, 90, COL_DIMTEXT, 1);
+  }
+  keepCase = false;
+  const int y1 = 56, y2 = 110, y3 = 164, h = 42;
+  auto draw = [&]() {
+    if (st == VOICE_READY) {
+      button8(10, y1, 300, h, voiceEnabled() ? "SPEAKS ALOUD: ON" : "SPEAKS ALOUD: OFF");
+      button8(10, y2, 60, h, "-");
+      button8(250, y2, 60, h, "+");
+      for (int i = 0; i < VOICE_VOLUME_MAX; i++)
+        tft.fillRect(82 + i * 16, y2 + 4, 12, h - 8, i < voiceVolume() ? COL_VIOLET : 0x2104);
+      button8(10, y3, 145, h, "HEAR ME");
+    } else button8(10, y3, 145, h, "TRY AGAIN");
+    button8(165, y3, 145, h, "DONE", false, COL_GOLD);
+  };
+  draw();
+  flushTouch();
+  while (true) {
+    int x, y;
+    if (!pollTap(x, y)) { delay(5); continue; }
+    if (y >= y3) {
+      if (x >= 160) break;
+      if (st != VOICE_READY) { voiceScreen(); return; }
+      voiceStop();
+      voiceEnable(true);
+      draw();
+      voiceSayAll("Is this how you hear me?", "");
+      continue;
+    }
+    if (st != VOICE_READY || y < y1) continue;
+    if (y < y2) voiceEnable(!voiceEnabled());
+    else if (x < 80 || x > 240) {
+      voiceSetVolume(voiceVolume() + (x < 80 ? -1 : 1));
+      if (!voiceBusy()) voiceSayAll("Is this how you hear me?", "");
+    }
+    draw();
+  }
+  voiceStop();
+  voiceSaveSettings();
 }

@@ -110,7 +110,7 @@ static void drawSky(bool names, int &year, int &mo, int &day, int &hh, int &mi, 
   }
   if (nh) {
     summary += "High above you tonight: ";
-    for (int i = 0; i < nh; i++) summary += String("^") + high[i].name + "^" + (i + 1 < nh ? (i + 2 == nh ? " and " : ", ") : ". ");
+    for (int i = 0; i < nh; i++) summary += String("^") + high[i].name + "^" + (i + 1 < nh ? (i + 2 == nh ? ", and " : ", ") : ". ");
   }
 #else
   text8c("Star map data missing", CX, CY - 8, COL_DIMTEXT, 1);

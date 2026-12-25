@@ -5,6 +5,7 @@
 #include "Preferences.h"
 #include "WiFi.h"
 #include "../simfont.h"
+#include <atomic>
 #include <map>
 #include <vector>
 #include <string>
@@ -15,9 +16,10 @@ std::map<std::string, std::string> simPrefs;
 SerialClass Serial;
 WiFiClass WiFi;
 
-static double nowMs = 0;
-uint32_t millis() { nowMs += 0.05; return (uint32_t)nowMs; }
-void delay(uint32_t ms) { nowMs += ms; }
+std::atomic<double> nowMs{0};
+void simAudioWait();
+uint32_t millis() { nowMs = nowMs + 0.05; simAudioWait(); return (uint32_t)nowMs; }
+void delay(uint32_t ms) { for (; ms; ms--) { nowMs = nowMs + 1; simAudioWait(); } }
 long random(long hi) { return hi > 0 ? rand() % hi : 0; }
 long random(long lo, long hi) { return hi > lo ? lo + rand() % (hi - lo) : lo; }
 void randomSeed(unsigned long s) { srand(s); }
@@ -60,7 +62,7 @@ static void savePPM(const std::string &name) {
 
 bool simTouched() {
   if (stepIdx >= script.size()) {
-    if (nowMs - phaseStart > gapMs) { fprintf(stderr, "script done at %.0f ms\n", nowMs); exit(0); }
+    if (nowMs - phaseStart > gapMs) { fprintf(stderr, "script done at %.0f ms\n", nowMs.load()); _Exit((fflush(nullptr), 0)); }
     return false;
   }
   Step &s = script[stepIdx];
@@ -90,7 +92,7 @@ struct KStep { char op; int val; std::string shot; };
 static std::vector<KStep> kscript;
 static bool kReady() {
   if (stepIdx >= kscript.size()) {
-    if (nowMs - phaseStart > gapMs) { fprintf(stderr, "script done at %.0f ms\n", nowMs); exit(0); }
+    if (nowMs - phaseStart > gapMs) { fprintf(stderr, "script done at %.0f ms\n", nowMs.load()); _Exit((fflush(nullptr), 0)); }
     return false;
   }
   return true;

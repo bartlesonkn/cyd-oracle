@@ -101,6 +101,10 @@ static const char *const PHASE_TEXT[8] = {
 
 static int phaseIndex(double e) { return ((int)((e + 22.5) / 45.0)) % 8; }
 
+static String moonText(int phase, int percent, int sign) {
+  return String(PHASE_TEXT[phase]) + " The Moon is " + String(percent) + " percent lit, in ^" + SIGN_NAMES[sign] + "^.";
+}
+
 void showMoon(const Chart &now) {
   double e = moonElongation(now);
   setLandscape();
@@ -149,8 +153,7 @@ void showMoon(const Chart &now) {
     if (x >= 240 && y >= 165) {
       oracleScreen();
       setMood(MOOD_MYSTIC);
-      speak(String(PHASE_TEXT[idx]) + " The Moon is " + String((int)lround(illum)) + " percent lit, in ^" +
-            SIGN_NAMES[signOf(now.body[MOON].lon)] + "^.");
+      speak(moonText(idx, (int)lround(illum), signOf(now.body[MOON].lon)));
       setMood(MOOD_NORMAL);
       showMoon(now);
       return;

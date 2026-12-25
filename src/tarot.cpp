@@ -546,6 +546,25 @@ String tarotTodayText() {
          (reversed ? c.reversed : c.upright) + "\nOn the card: " + c.scene;
 }
 
+static String dailyCardText(int idx, bool reversed, const Chart &natal, const Chart &now) {
+  const Card &c = DECK[idx];
+  String s = String("Today you drew ^") + c.name + "^" + (reversed ? ", reversed." : ".") + " ";
+  s += reversed ? c.reversed : c.upright;
+  s += "|";
+  // Personal tie-in with the sky and the natal chart.
+  int sunSign = signOf(natal.body[SUN].lon);
+  s += moonToday(now) + " ";
+  static const char *const ELEMENT_TIE[4] = {
+    "Your fiery spirit wants to act on this card right away.",
+    "Your earthy nature will ground this card in something practical.",
+    "Your airy mind will want to talk this card through with someone.",
+    "Your watery heart will feel this card before you understand it."
+  };
+  s += String(sunSign == 0 || sunSign == 10 ? "As an ^" : "As a ^") + SIGN_NAMES[sunSign] + "^, " + ELEMENT_TIE[sunSign % 4];
+  s += "|The card stays with you until midnight. Think of it when you need guidance.";
+  return s;
+}
+
 static void dailyCard(const Chart &natal, const Chart &now) {
   int idx; bool reversed;
   todaysCard(idx, reversed);
@@ -574,24 +593,9 @@ static void dailyCard(const Chart &natal, const Chart &now) {
   waitTap(x, y);
 
   // The Oracle explains.
-  const Card &c = DECK[idx];
   oracleScreen();
   setMood(MOOD_MYSTIC);
-  String s = String("Today you drew ^") + c.name + "^" + (reversed ? ", reversed." : ".") + " ";
-  s += reversed ? c.reversed : c.upright;
-  s += "|";
-  // Personal tie-in with the sky and the natal chart.
-  int sunSign = signOf(natal.body[SUN].lon);
-  s += moonToday(now) + " ";
-  static const char *const ELEMENT_TIE[4] = {
-    "Your fiery spirit wants to act on this card right away.",
-    "Your earthy nature will ground this card in something practical.",
-    "Your airy mind will want to talk this card through with someone.",
-    "Your watery heart will feel this card before you understand it."
-  };
-  s += String("As a ^") + SIGN_NAMES[sunSign] + "^, " + ELEMENT_TIE[sunSign % 4];
-  s += "|The card stays with you until midnight. Think of it when you need guidance.";
-  speak(s);
+  speak(dailyCardText(idx, reversed, natal, now));
   setMood(MOOD_NORMAL);
 }
 

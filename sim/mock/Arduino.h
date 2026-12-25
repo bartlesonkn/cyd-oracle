@@ -27,6 +27,7 @@ long random(long lo, long hi);
 void randomSeed(unsigned long);
 uint32_t esp_random();
 inline void pinMode(int, int) {}
+inline void digitalWrite(int, int) {}
 #define memcpy_P memcpy
 inline float fminf_(float a, float b) { return a < b ? a : b; }
 void ledcSetup(int, int, int);
@@ -75,6 +76,7 @@ class String {
   String substring(unsigned a, unsigned b) const { return a < s.size() ? String(s.substr(a, b - a)) : String(); }
   int indexOf(char c, int from) const { auto p = s.find(c, from); return p == std::string::npos ? -1 : (int)p; }
   int indexOf(char c) const { auto p = s.find(c); return p == std::string::npos ? -1 : (int)p; }
+  int indexOf(const char *p) const { auto k = s.find(p); return k == std::string::npos ? -1 : (int)k; }
   bool startsWith(const char *p) const { return s.rfind(p, 0) == 0; }
   bool endsWith(const char *p) const { size_t l = strlen(p); return s.size() >= l && s.compare(s.size() - l, l, p) == 0; }
   void remove(unsigned i) { if (i < s.size()) s.erase(i); }
