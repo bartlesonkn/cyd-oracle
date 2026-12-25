@@ -1,0 +1,26 @@
+name: Radio
+on:
+  workflow_dispatch:
+  push:
+    paths: ["radio/**", ".github/workflows/radio.yml"]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install platformio
+      - run: cd radio && pio run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radio-firmware
+          path: |
+            radio/.pio/build/cyd/radio-merged.bin
+            radio/.pio/build/cyd/firmware.bin
+  stations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 radio/tools/check_stations.py

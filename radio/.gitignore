@@ -1,0 +1,5 @@
+.pio/
+.vscode/
+sim/out/
+sim/radio-sim
+test/dsp_test
