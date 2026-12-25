@@ -50,11 +50,24 @@ int main(int argc, char **argv) {
     if (n < 0) { skipped++; continue; }
     frames++;
     if (mp3.rate() != rate) { rate = mp3.rate(); dsp.setRate(rate); dsp.setGain(gain); }
+    while (!dsp.atRest()) dsp.pushSilence(out, true);
     for (int i = 0; i < n; i++) {
       uint16_t *e = dsp.push(pcm[i * mp3.channels()], pcm[i * mp3.channels() + mp3.channels() - 1], out);
       for (uint16_t *q = out; q < e; q += 2) { uint8_t c = *q >> 8; lo = std::min<int>(lo, c); hi = std::max<int>(hi, c); fputc(c, o); }
     }
   }
   printf("frames %d skipped %d rate %d x%d kbps %d codes %d..%d\n", frames, skipped, rate, dsp.oversample(), mp3.kbps(), lo, hi);
+  // Stopping must end in a steady 0.
+  int steps = 0;
+  while (!dsp.muted()) { dsp.pushSilence(out, false); assert(++steps < 100000); }
+  for (int i = 0; i < 1000; i++) { uint16_t *e = dsp.pushSilence(out, false); for (uint16_t *q = out; q < e; q++) assert(*q == 0); }
+  // Full scale at the top volume step must fit without clipping.
+  Dsp loud; loud.setRate(44100); loud.setGain(0.20f);
+  while (!loud.atRest()) loud.pushSilence(out, true);
+  for (int i = 0; i < 44100; i++) {
+    int v = 32767 * sin(i * 2 * M_PI * 1000 / 44100);
+    uint16_t *e = loud.push(v, v, out);
+    for (uint16_t *q = out; q < e; q++) assert(*q >> 8 > 10 && *q >> 8 < 90);
+  }
   assert(frames > 50 && skipped < 30);
 }

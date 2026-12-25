@@ -48,23 +48,25 @@ static void send(uint16_t *end) {
   i2s_write(PORT, outBuf, (end - outBuf) * 2, &done, portMAX_DELAY);
 }
 
-// The amplifier also picks up ripple on the board's supply. Waking up for every DMA buffer
-// to write silence was audible as a 172 Hz buzz, so when nothing plays, the DAC is held at
-// its middle level and the whole audio path sleeps.
-static bool parked = false;
-static int quiet = 0;                       // samples of silence sent since the last sound
+// When nothing plays, the output rests at 0 V (see REST_CODE) and this task stops feeding it.
+// The I2S driver keeps replaying its buffers, which by then hold nothing but zeros.
+static int quiet = 0;                       // samples sent since the output reached 0 V
 
-static void unpark() {
-  quiet = 0;
-  if (!parked) return;
-  i2s_start(PORT);                          // its buffers still hold the middle level
-  delay(2);
-  dac_i2s_enable();
-  parked = false;
+static void sendSilence(bool wake) {
+  uint16_t *o = outBuf;
+  for (int i = 0; i < 64; i++) o = dsp.pushSilence(o, wake);
+  send(o);
+}
+
+static void idle() {
+  if (dsp.muted() && quiet > (DMA_BUFS + 1) * DMA_FRAMES / dsp.oversample()) { delay(5); return; }
+  sendSilence(false);
+  quiet = dsp.muted() ? quiet + 64 : 0;
 }
 
 static void sendPcm(const int16_t *pcm, int frames, int channels) {
-  unpark();
+  quiet = 0;
+  while (!dsp.atRest()) sendSilence(true);
   dsp.setGain(gainReq);
   while (frames > 0) {
     int n = min(frames, 64);
@@ -74,20 +76,6 @@ static void sendPcm(const int16_t *pcm, int frames, int channels) {
     frames -= n;
   }
   level = max(level.load(), dsp.takePeak());
-}
-
-static void idle() {
-  if (parked) { delay(5); return; }
-  uint16_t *o = outBuf;
-  for (int i = 0; i < 64; i++) o = dsp.pushSilence(o);
-  send(o);
-  quiet += 64;
-  // Long enough to glide to the middle and then fill every DMA buffer with it.
-  if (quiet < 2600 + DMA_BUFS * DMA_FRAMES / dsp.oversample()) return;
-  dac_output_voltage(DAC_CHANNEL_2, 128);
-  dac_i2s_disable();
-  i2s_stop(PORT);
-  parked = true;
 }
 
 // Keeps the processor from napping between jobs. Its current then stays steady, instead of
@@ -126,11 +114,6 @@ static void playTone(int kind, uint32_t &pos) {
 }
 
 static void audioTask(void *) {
-  // Bring the output up from 0 V gently, so the speaker doesn't thump at power-on.
-  for (int v = 0; v <= 128; v++) {
-    for (int i = 0; i < 128; i++) outBuf[i] = v << 8;
-    for (int k = 0; k < 4; k++) send(outBuf + 128);
-  }
   static int16_t pcm[1152 * 2];
   bool filling = true;
   int lastTone = TONE_NONE;
@@ -302,7 +285,7 @@ bool playerBegin() {
   cfg.intr_alloc_flags = ESP_INTR_FLAG_LEVEL1;
   cfg.dma_buf_count = DMA_BUFS;
   cfg.dma_buf_len = DMA_FRAMES;
-  cfg.tx_desc_auto_clear = false;           // zeros would mean 0 V, a loud pop
+  cfg.tx_desc_auto_clear = false;           // a gap would drop the output to 0 V, a loud pop
   if (i2s_driver_install(PORT, &cfg, 0, nullptr) != ESP_OK) return false;
   // Left channel only: that is GPIO26. The right one is GPIO25, the touch clock.
   i2s_set_dac_mode(I2S_DAC_CHANNEL_LEFT_EN);

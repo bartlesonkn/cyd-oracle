@@ -208,6 +208,7 @@ static void speakerTest() {
   text("Silent? Check the wires in the SPEAK socket.", 4, 226, C_DIM);
   flushTouch();
   uint32_t lastDraw = 0;
+  int drawnHz = 0;
   while (true) {
     int x, y;
     if (pollTap(x, y)) {
@@ -219,12 +220,15 @@ static void speakerTest() {
         drawButtons();
       }
     }
-    if (millis() - lastDraw > 60) {
+    if (millis() - lastDraw > 120) {
       lastDraw = millis();
       int hz = cur == TONE_NONE ? 0 : playerInfo().toneHz;
-      char b[16];
-      if (cur != TONE_NONE) snprintf(b, sizeof b, "%5d Hz", hz); else snprintf(b, sizeof b, "        ");
-      textMid(b, 160, 134, C_AMBER, 3);
+      if (hz != drawnHz) {           // every redraw is faintly audible, so only when needed
+        drawnHz = hz;
+        char b[16];
+        if (hz) snprintf(b, sizeof b, "%5d Hz", hz); else snprintf(b, sizeof b, "        ");
+        textMid(b, 160, 134, C_AMBER, 3);
+      }
     }
     saveIfDue();
     delay(5);
@@ -414,6 +418,10 @@ void setup() {
   bool sound = playerBegin();      // before the touch panel: they share a pin otherwise
   hwBegin();
   if (!sound) { message("SOUND FAILED TO START", "Unplug the board and try again", C_RED); while (true) delay(1000); }
+  // Say so if the board restarted by itself, since from the outside that just looks like flicker.
+  esp_reset_reason_t why = esp_reset_reason();
+  if (why == ESP_RST_BROWNOUT) { message("POWER DIPPED", "The board restarted. Try another cable or charger.", C_RED); delay(4000); }
+  else if (why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT) { message("THE APP CRASHED", String("It restarted. Code ") + (int)why, C_RED); delay(4000); }
   bool force = touchHeldAtBoot();
   if (force || !touchCalibrated()) runTouchCalibration();
   loadSettings();

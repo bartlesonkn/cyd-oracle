@@ -9,6 +9,11 @@
 
 // Oversampling factor that puts the DAC rate between 88 kHz and 192 kHz.
 inline int oversampleFor(int rate) { return rate >= 32000 ? 4 : (88000 + rate - 1) / rate; }
+// Resting level of the output, in DAC codes. The DAC passes on ripple from the 3.3 V supply
+// in proportion to its level, and the amplifier makes that audible. So sound rides just high
+// enough to fit (MAX_GAIN is 26 codes either way) instead of at the middle, 128, and when
+// nothing plays the output goes to 0.
+static const int REST_CODE = 48;
 static const int MAX_OVERSAMPLE = 11;   // 8 kHz streams
 
 class Dsp {
@@ -17,6 +22,7 @@ class Dsp {
   float gain = 0, target = 0, prev = 0, peak = 0;
   int32_t e1 = 0, e2 = 0;
   int os = 4;
+  float bias = 0;
  public:
   int oversample() const { return os; }
   void setRate(int rate) {
@@ -32,6 +38,9 @@ class Dsp {
   float takePeak() { float p = peak; peak = 0; return p; }
 
   // Writes oversample() stereo frames, both channels equal, for one input sample.
+  bool atRest() const { return bias >= REST_CODE; }
+  bool muted() const { return bias <= 0 && prev == 0; }
+
   uint16_t *push(int left, int right, uint16_t *out) {
     float x = (left + right) * (0.5f / 32768);
     float y = b0 * x + z1;
@@ -41,10 +50,14 @@ class Dsp {
     gain += (target - gain) * 0.002f;                  // no clicks when the volume changes
     return emit(y * gain, out);
   }
-  // Silence that glides back to the middle level instead of jumping there.
-  uint16_t *pushSilence(uint16_t *out) {
+  // Silence. Lets the last sound die away, then glides to the resting level (wake) or to
+  // 0 V (mute), slowly enough not to thump.
+  uint16_t *pushSilence(uint16_t *out, bool wake) {
     float t = prev * 0.995f;
-    return emit(fabsf(t) < 1e-5f ? 0 : t, out);
+    if (fabsf(t) < 1e-5f) t = 0;
+    if (t == 0 && wake) bias = fminf(bias + REST_CODE / 12000.0f, REST_CODE);
+    else if (t == 0) bias = fmaxf(bias - REST_CODE / 24000.0f, 0);
+    return emit(t, out);
   }
 
  private:
@@ -52,7 +65,7 @@ class Dsp {
     float step = (cur - prev) / os, v = prev;
     for (int i = 0; i < os; i++) {
       v += step;
-      int32_t want = (int32_t)(v * (128 * 65536.0f)) + 128 * 65536;   // DAC codes, 16.16
+      int32_t want = (int32_t)((v * 128 + bias) * 65536.0f);   // DAC codes, 16.16
       int32_t u = want + 2 * e1 - e2;
       int32_t q = (u + 32768) >> 16;
       if (q < 0) q = 0;
@@ -61,7 +74,7 @@ class Dsp {
       if (e > 131072) e = 131072;
       if (e < -131072) e = -131072;
       e2 = e1; e1 = e;
-      if (cur == 0 && prev == 0) { q = 128; e1 = e2 = 0; }            // true silence, no idle hiss
+      if (cur == 0 && prev == 0 && (bias <= 0 || bias >= REST_CODE)) { q = (int)bias; e1 = e2 = 0; }            // true silence, no idle hiss
       *out++ = q << 8;
       *out++ = q << 8;
     }

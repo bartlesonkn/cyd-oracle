@@ -50,5 +50,5 @@ The network task fills a 64 KB buffer (about 4 s) and the audio task decodes it 
 usable, so the signal is oversampled 4x with noise shaping to push the rounding noise above hearing. Audio uses
 only GPIO26, because the other DAC pin, GPIO25, is the touch clock.
 
-The amplifier also turns ripple on the supply into sound. So the audio path shuts down when nothing plays, and
-the processor never naps, which keeps its current steady.
+The amplifier also turns ripple on the 3.3 V supply into sound, by way of the DAC. So sound rides on a low DAC
+level, the output drops to 0 V when nothing plays, and the processor never naps, which keeps its current steady.
