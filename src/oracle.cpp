@@ -962,7 +962,7 @@ void voiceScreen() {
   if (st == VOICE_READY) text8c(voiceName(), 160, 36, COL_DIMTEXT, 1);
   else {
     text8c(PROBLEM[st], 160, 60, COL_TEXT, strlen(PROBLEM[st]) > 25 ? 1 : 2);
-    text8c("Copy oracle.vox to a FAT32 card and put it in the slot.", 160, 90, COL_DIMTEXT, 1);
+    text8c("Put oracle.vox on a FAT32 card, in the top folder", 160, 90, COL_DIMTEXT, 1);
   }
   keepCase = false;
   const int y1 = 56, y2 = 110, y3 = 164, h = 42;

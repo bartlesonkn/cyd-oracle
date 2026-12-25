@@ -139,7 +139,8 @@ class Recorder:
         for sentence in self.espeak.phonemize(self.cfg["espeak"]["voice"], text):
             seq = ids["^"] + ids["_"]
             # A lone "ah" comes out as "arr", since most words with this vowel have an r in them.
-            phonemes = re.sub("^ˈɑː,", "ˈaː,", "".join(sentence))
+            # "Neptchoon" gets swallowed, so it is said as "Neptoon".
+            phonemes = re.sub("^ˈɑː,", "ˈaː,", "".join(sentence)).replace("ɛptjuːn", "ɛptuːn")
             for c in unicodedata.normalize("NFD", phonemes):
                 if c in ids: seq += ids[c] + ids["_"]
             seq += ids["$"]
