@@ -17,7 +17,6 @@ static const BuiltinStation BUILTIN[] = {
     {"Sonic Universe", "Modern jazz", "http://ice1.somafm.com/sonicuniverse-128-mp3"},
     {"Radio Paradise", "Eclectic rock mix", "http://stream.radioparadise.com/mp3-128"},
     {"Radio Swiss Pop", "Easy pop hits", "http://stream.srg-ssr.ch/m/rsp/mp3_128"},
-    {"WWOZ New Orleans", "Jazz, blues, funk", "http://wwoz-sc.streamguys1.com/wwoz-hi.mp3"},
     {"WFMU", "Freeform, New Jersey", "http://stream0.wfmu.org/freeform-128k"},
     {"FIP Paris", "Jazz, chanson, world", "http://icecast.radiofrance.fr/fip-midfi.mp3"},
     {"Radio Swiss Jazz", "Jazz and swing", "http://stream.srg-ssr.ch/m/rsj/mp3_128"},

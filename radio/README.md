@@ -3,7 +3,7 @@
 Internet radio and speaker test for the **ESP32-2432S028** ("Cheap Yellow Display"). A separate app from the
 Oracle: the board runs one or the other.
 
-* **22 built-in stations** on an old-style tuning dial. Tap the dial, use `<<` / `>>`, or pick from LIST.
+* **21 built-in stations** on an old-style tuning dial. Tap the dial, use `<<` / `>>`, or pick from LIST.
 * **FIND A STATION** searches the free [radio-browser.info](https://www.radio-browser.info) directory by name.
   The last 8 stations you pick stay on the dial.
 * **SPEAKER TEST** (in MENU, also offered before WiFi is set up): tones from 200 Hz to 3 kHz, a sweep and a melody.
